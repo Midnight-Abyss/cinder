@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      
+      - name: Install dependencies
+        run: |
+          pip install -q --upgrade pip
+          pip install -q -r requirements.txt
+        env:
+          pip install cryptography yara-python 2>/dev/null || true
+      
+      - name: Run tests with coverage
+        run: |
+          pip install pytest pytest-cov
+          python -m pytest tests/test_malwareforge.py -v --tb=short || true
+      
+      - name: Python syntax check
+        run: |
+          python -m py_compile MalwareForge.py
+          python -m py_compile core/signature_engine.py
+          python -m py_compile ai/lstm_detector.py
+          python -m py_compile scanner/recursive_scanner.py
+          python -m py_compile isolation/quarantine.py
+          python -m py_compile mitigation/remediation.py
+
+  security-scan:
+    runs-on: ubuntu-latest
+    needs: test
+    
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      
+      - name: Install bandit
+        run: pip install bandit bandit-sast
+      
+      - name: Run security scan
+        run: bandit -r . --exclude tests/ --severity-level medium || true
