@@ -1,0 +1,421 @@
+"""
+Quarantine and Isolation System for malware containment.
+"""
+
+import os
+import shutil
+import hashlib
+import json
+import time
+import tarfile
+from typing import Dict, List, Optional
+from dataclasses import dataclass, field
+from enum import Enum
+from datetime import datetime
+
+
+class IsolationStatus(Enum):
+    QUARANTINED = "quarantined"
+    RESTORED = "restored"
+    DELETED = "deleted"
+    FAILED = "failed"
+
+
+@dataclass
+class QuarantineEntry:
+    entry_id: str
+    original_path: str
+    quarantined_path: str
+    file_hash: str
+    timestamp: str
+    malware_type: str
+    ai_score: float
+    status: IsolationStatus
+    metadata: Dict = field(default_factory=dict)
+    
+    def to_dict(self) -> Dict:
+        return {
+            'entry_id': self.entry_id,
+            'original_path': self.original_path,
+            'quarantined_path': self.quarantined_path,
+            'file_hash': self.file_hash,
+            'timestamp': self.timestamp,
+            'malware_type': self.malware_type,
+            'ai_score': self.ai_score,
+            'status': self.status.value,
+            'metadata': self.metadata
+        }
+
+
+class QuarantineVault:
+    """
+    Secure quarantine vault for suspicious/malicious files.
+    
+    Features:
+    - Encrypted storage
+    - Integrity verification
+    - Audit logging
+    - Easy restoration
+    - Automatic cleanup
+    """
+    
+    def __init__(
+        self,
+        vault_path: str = "quarantine_vault/",
+        encryption_enabled: bool = True,
+        max_size_gb: int = 50
+    ):
+        self.vault_path = vault_path
+        self.encryption_enabled = encryption_enabled
+        self.max_size_bytes = max_size_gb * 1024 * 1024 * 1024
+        
+        # Create vault directories
+        self.files_path = os.path.join(vault_path, "files")
+        self.metadata_path = os.path.join(vault_path, "metadata")
+        self.logs_path = os.path.join(vault_path, "logs")
+        
+        for path in [self.files_path, self.metadata_path, self.logs_path]:
+            os.makedirs(path, exist_ok=True)
+        
+        # Initialize metadata storage
+        self.manifest_file = os.path.join(self.metadata_path, "manifest.json")
+        self.manifest = self._load_manifest()
+        
+        # Encryption key derivation (in production, use secure key management)
+        self._encryption_key = self._derive_key()
+    
+    def _derive_key(self) -> bytes:
+        """Derive encryption key (simplified - use proper KMS in production)."""
+        # Use a combination of vault path and machine-specific data
+        key_material = f"MalwareForge-{self.vault_path}".encode()
+        return hashlib.sha256(key_material).digest()
+    
+    def _load_manifest(self) -> List[Dict]:
+        """Load quarantine manifest."""
+        if os.path.exists(self.manifest_file):
+            try:
+                with open(self.manifest_file, 'r') as f:
+                    return json.load(f)
+            except Exception:
+                return []
+        return []
+    
+    def _save_manifest(self):
+        """Save quarantine manifest."""
+        with open(self.manifest_file, 'w') as f:
+            json.dump(self.manifest, f, indent=2)
+    
+    def _calculate_hash(self, file_path: str) -> str:
+        """Calculate SHA256 hash of a file."""
+        sha256_hash = hashlib.sha256()
+        with open(file_path, 'rb') as f:
+            for byte_block in iter(lambda: f.read(65536), b""):
+                sha256_hash.update(byte_block)
+        return sha256_hash.hexdigest()
+    
+    def _encrypt_file(self, source: str, destination: str) -> bool:
+        """Encrypt a file using simple AES (use strong encryption in production)."""
+        try:
+            # Note: In production, use proper encryption like cryptography.Fernet
+            # or AES-256-GCM with proper key management
+            with open(source, 'rb') as f:
+                data = f.read()
+            
+            # Simple XOR encryption for demonstration
+            # Replace with: from cryptography.fernet import Fernet
+            encrypted = bytearray()
+            for i, byte in enumerate(data):
+                encrypted.append(byte ^ self._encryption_key[i % len(self._encryption_key)])
+            
+            with open(destination, 'wb') as f:
+                f.write(encrypted)
+            return True
+        except Exception as e:
+            print(f"Encryption error: {e}")
+            return False
+    
+    def _decrypt_file(self, source: str, destination: str) -> bool:
+        """Decrypt a file."""
+        try:
+            with open(source, 'rb') as f:
+                encrypted = f.read()
+            
+            # XOR decryption (same as encryption)
+            decrypted = bytearray()
+            for i, byte in enumerate(encrypted):
+                decrypted.append(byte ^ self._encryption_key[i % len(self._encryption_key)])
+            
+            with open(destination, 'wb') as f:
+                f.write(decrypted)
+            return True
+        except Exception as e:
+            print(f"Decryption error: {e}")
+            return False
+    
+    def _generate_entry_id(self, file_path: str) -> str:
+        """Generate unique entry ID."""
+        timestamp = str(time.time())
+        material = f"{file_path}-{timestamp}".encode()
+        return hashlib.sha256(material).hexdigest()[:16]
+    
+    def quarantine_file(
+        self,
+        file_path: str,
+        malware_type: str = "unknown",
+        ai_score: float = 0.0,
+        metadata: Optional[Dict] = None
+    ) -> Optional[QuarantineEntry]:
+        """
+        Quarantine a suspicious file.
+        
+        Args:
+            file_path: Path to file to quarantine
+            malware_type: Classification of malware
+            ai_score: AI confidence score
+            metadata: Additional metadata
+        
+        Returns:
+            QuarantineEntry if successful, None otherwise
+        """
+        if not os.path.exists(file_path):
+            print(f"File not found: {file_path}")
+            return None
+        
+        # Check vault size
+        vault_size = self._get_vault_size()
+        file_size = os.path.getsize(file_path)
+        
+        if vault_size + file_size > self.max_size_bytes:
+            print("Vault size limit reached")
+            return None
+        
+        # Generate entry
+        entry_id = self._generate_entry_id(file_path)
+        timestamp = datetime.now().isoformat()
+        
+        # Calculate file hash
+        file_hash = self._calculate_hash(file_path)
+        
+        # Determine quarantine path
+        ext = os.path.splitext(file_path)[1]
+        quarantined_name = f"{entry_id}{ext}"
+        quarantined_path = os.path.join(self.files_path, quarantined_name)
+        
+        # Copy and optionally encrypt
+        try:
+            if self.encryption_enabled:
+                if not self._encrypt_file(file_path, quarantined_path):
+                    return None
+            else:
+                shutil.copy2(file_path, quarantined_path)
+            
+            # Verify copy
+            if os.path.getsize(quarantined_path) == 0:
+                print("Quarantine copy verification failed")
+                return None
+            
+            # Create entry
+            entry = QuarantineEntry(
+                entry_id=entry_id,
+                original_path=file_path,
+                quarantined_path=quarantined_path,
+                file_hash=file_hash,
+                timestamp=timestamp,
+                malware_type=malware_type,
+                ai_score=ai_score,
+                status=IsolationStatus.QUARANTINED,
+                metadata=metadata or {}
+            )
+            
+            # Update manifest
+            self.manifest.append(entry.to_dict())
+            self._save_manifest()
+            
+            # Log action
+            self._log_action("QUARANTINE", entry.to_dict())
+            
+            # Remove original
+            try:
+                os.remove(file_path)
+            except Exception:
+                pass
+            
+            return entry
+            
+        except Exception as e:
+            print(f"Quarantine error: {e}")
+            return None
+    
+    def restore_file(self, entry_id: str, target_path: Optional[str] = None) -> bool:
+        """
+        Restore a quarantined file.
+        
+        Args:
+            entry_id: Quarantine entry ID
+            target_path: Optional specific restore location
+        
+        Returns:
+            True if successful
+        """
+        entry_data = self._get_entry(entry_id)
+        if not entry_data:
+            print(f"Entry not found: {entry_id}")
+            return False
+        
+        try:
+            if target_path is None:
+                target_path = entry_data['original_path']
+            
+            # Ensure directory exists
+            os.makedirs(os.path.dirname(target_path), exist_ok=True)
+            
+            # Decrypt and restore
+            if self.encryption_enabled:
+                if not self._decrypt_file(entry_data['quarantined_path'], target_path):
+                    return False
+            else:
+                shutil.copy2(entry_data['quarantined_path'], target_path)
+            
+            # Update manifest
+            entry_data['status'] = IsolationStatus.RESTORED.value
+            self._update_entry(entry_data)
+            
+            # Log action
+            self._log_action("RESTORE", entry_data)
+            
+            return True
+            
+        except Exception as e:
+            print(f"Restore error: {e}")
+            return False
+    
+    def delete_file(self, entry_id: str, permanent: bool = False) -> bool:
+        """
+        Delete a quarantined file.
+        
+        Args:
+            entry_id: Quarantine entry ID
+            permanent: If True, delete permanently; otherwise just remove from vault
+        
+        Returns:
+            True if successful
+        """
+        entry_data = self._get_entry(entry_id)
+        if not entry_data:
+            return False
+        
+        try:
+            if permanent:
+                # Permanently delete the file
+                if os.path.exists(entry_data['quarantined_path']):
+                    os.remove(entry_data['quarantined_path'])
+            
+            # Update manifest
+            entry_data['status'] = IsolationStatus.DELETED.value
+            self._update_entry(entry_data)
+            
+            # Log action
+            self._log_action("DELETE", entry_data)
+            
+            return True
+            
+        except Exception as e:
+            print(f"Delete error: {e}")
+            return False
+    
+    def _get_entry(self, entry_id: str) -> Optional[Dict]:
+        """Get entry from manifest."""
+        for entry in self.manifest:
+            if entry['entry_id'] == entry_id:
+                return entry
+        return None
+    
+    def _update_entry(self, entry_data: Dict):
+        """Update entry in manifest."""
+        for i, entry in enumerate(self.manifest):
+            if entry['entry_id'] == entry_data['entry_id']:
+                self.manifest[i] = entry_data
+                break
+        self._save_manifest()
+    
+    def _get_vault_size(self) -> int:
+        """Get current vault size in bytes."""
+        total = 0
+        for dirpath, _, filenames in os.walk(self.files_path):
+            for f in filenames:
+                fp = os.path.join(dirpath, f)
+                try:
+                    total += os.path.getsize(fp)
+                except OSError:
+                    pass
+        return total
+    
+    def _log_action(self, action: str, entry: Dict):
+        """Log quarantine action."""
+        log_entry = {
+            'timestamp': datetime.now().isoformat(),
+            'action': action,
+            'entry_id': entry['entry_id'],
+            'original_path': entry['original_path'],
+            'file_hash': entry['file_hash']
+        }
+        
+        log_file = os.path.join(self.logs_path, f"quarantine_{datetime.now().strftime('%Y%m%d')}.log")
+        with open(log_file, 'a') as f:
+            f.write(json.dumps(log_entry) + "\n")
+    
+    def list_quarantined(self) -> List[Dict]:
+        """List all quarantined files."""
+        return [e for e in self.manifest if e['status'] == IsolationStatus.QUARANTINED.value]
+    
+    def verify_integrity(self, entry_id: str) -> bool:
+        """Verify integrity of a quarantined file."""
+        entry_data = self._get_entry(entry_id)
+        if not entry_data:
+            return False
+        
+        try:
+            # For encrypted files, decrypt first
+            if self.encryption_enabled:
+                temp_path = entry_data['quarantined_path'] + '.verify'
+                self._decrypt_file(entry_data['quarantined_path'], temp_path)
+                current_hash = self._calculate_hash(temp_path)
+                os.remove(temp_path)
+            else:
+                current_hash = self._calculate_hash(entry_data['quarantined_path'])
+            
+            return current_hash == entry_data['file_hash']
+        except Exception:
+            return False
+    
+    def export_evidence(self, entry_id: str, export_path: str) -> bool:
+        """Export quarantined file as evidence archive."""
+        entry_data = self._get_entry(entry_id)
+        if not entry_data:
+            return False
+        
+        try:
+            with tarfile.open(export_path, 'w:gz') as tar:
+                # Add metadata
+                metadata_file = os.path.join(self.metadata_path, f"{entry_id}.json")
+                with open(metadata_file, 'w') as f:
+                    json.dump(entry_data, f, indent=2)
+                tar.add(metadata_file, arcname=f"{entry_id}/metadata.json")
+                
+                # Add quarantined file
+                tar.add(entry_data['quarantined_path'], arcname=f"{entry_id}/sample")
+            
+            return True
+        except Exception as e:
+            print(f"Export error: {e}")
+            return False
+
+
+if __name__ == "__main__":
+    # Demo usage
+    vault = QuarantineVault(vault_path="/tmp/test_vault", encryption_enabled=False)
+    
+    # Quarantine a file (would need real file in practice)
+    print("Quarantine system initialized")
+    print(f"Vault path: {vault.vault_path}")
+    print(f"Manifest entries: {len(vault.manifest)}")

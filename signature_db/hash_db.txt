@@ -1,0 +1,6 @@
+# MalwareForge Hash Database
+# Format: HASH|type|description
+# Type: critical, malicious, suspicious
+#
+# Sample entries (replace with actual malware hashes)
+# da39a3ee5e6b4b0d3255bfef95601890afd80709|malicious|Sample.Malware.Test
