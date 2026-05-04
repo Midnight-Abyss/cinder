@@ -8,6 +8,7 @@ import hashlib
 import json
 import time
 import tarfile
+import base64
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
