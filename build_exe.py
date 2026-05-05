@@ -127,7 +127,12 @@ def check_dependencies():
         try:
             __import__(package.replace('-', '_'))
         except ImportError:
-            missing.append(package)
+            import shutil
+            if package == 'pyinstaller':
+                if not shutil.which('pyinstaller'):
+                    missing.append(package)
+            else:
+                missing.append(package)
     if missing:
         print(f"[!] Missing: {', '.join(missing)}")
         print("[*] pip install " + " ".join(missing))
@@ -156,9 +161,9 @@ def build_executable():
     print("[*] Running PyInstaller...\n")
     cmd = get_pyinstaller_cmd(spec_file)
     print(f"[*] {' '.join(cmd)}\n")
-
     try:
-        subprocess.run(cmd, check=True)
+        # When spec file is provided, don't use CLI args (they conflict)
+        subprocess.run(['pyinstaller', '--clean', '--noconfirm', spec_file], check=True)
         print("\n[+] Build successful!")
 
         exe_path = 'dist/MalwareForge.exe'
