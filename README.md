@@ -191,4 +191,4 @@ python -m pytest tests/ --cov=MalwareForge --cov-report=html
 MIT License - See LICENSE file for details
 
 ## Authors
-MalwareForge Development Team
+MalwareForge Development Teamtest
