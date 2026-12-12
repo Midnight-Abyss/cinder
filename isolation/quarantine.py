@@ -75,8 +75,12 @@ class QuarantineVault:
         encryption_enabled: bool = True,
         max_size_gb: int = 50
     ):
-        self.vault_path = vault_path
+        self.vault_path = os.path.abspath(vault_path)
         self.encryption_enabled = encryption_enabled
+        if not encryption_enabled:
+            raise RuntimeError("Plaintext quarantine is disabled; encryption is mandatory.")
+        if not CRYPTO_AVAILABLE:
+            raise RuntimeError("cryptography is required for encrypted quarantine storage.")
         self.max_size_bytes = max_size_gb * 1024 * 1024 * 1024
         
         # Create vault directories
@@ -95,25 +99,17 @@ class QuarantineVault:
         self._cipher = self._init_cipher()
     
     def _init_cipher(self):
-        """Initialize Fernet cipher with derived key."""
-        if not self.encryption_enabled or not CRYPTO_AVAILABLE:
-            return None
-        
-        try:
-            # Derive key from vault path (in production, use proper KMS/secrets manager)
-            vault_secret = f"MalwareForge-Quarantine-{self.vault_path}".encode()
-            kdf = PBKDF2HMAC(
-                algorithm=hashes.SHA256(),
-                length=32,
-                salt=vault_secret[:16].ljust(16, b'\x00'),
-                iterations=100000,
+        """Load a Fernet key supplied by the operator or an external secret manager."""
+        key = os.environ.get("MALWAREFORGE_QUARANTINE_FERNET_KEY", "").strip()
+        if not key:
+            raise RuntimeError(
+                "MALWAREFORGE_QUARANTINE_FERNET_KEY is required; refusing predictable vault encryption."
             )
-            key = kdf.derive(vault_secret)
-            return Fernet(base64.urlsafe_b64encode(key))
-        except Exception as e:
-            print(f"Warning: Failed to initialize encryption: {e}")
-            return None
-    
+        try:
+            return Fernet(key.encode("ascii"))
+        except Exception as exc:
+            raise RuntimeError("Invalid MALWAREFORGE_QUARANTINE_FERNET_KEY") from exc
+
     def _load_manifest(self) -> List[Dict]:
         """Load quarantine manifest."""
         if os.path.exists(self.manifest_file):
@@ -140,8 +136,7 @@ class QuarantineVault:
     def _encrypt_file(self, source: str, destination: str) -> bool:
         """Encrypt a file using Fernet AES-128-CBC."""
         if not self._cipher:
-            shutil.copy2(source, destination)
-            return True
+            return False
         
         try:
             with open(source, 'rb') as f:
@@ -200,11 +195,13 @@ class QuarantineVault:
         Returns:
             QuarantineEntry if successful, None otherwise
         """
-        # Validate file path (prevent path traversal)
-        if not os.path.isabs(file_path) and not file_path.startswith('.'):
-            file_path = os.path.abspath(file_path)
-        
-        if not os.path.exists(file_path):
+        # Resolve the source and reject symlinks/non-regular files.
+        if os.path.islink(file_path):
+            print("Refusing to quarantine a symbolic link")
+            return None
+        file_path = os.path.realpath(os.path.abspath(file_path))
+
+        if not os.path.isfile(file_path):
             print(f"File not found: {file_path}")
             return None
         
@@ -233,9 +230,13 @@ class QuarantineVault:
             if not self._encrypt_file(file_path, quarantined_path):
                 return None
             
-            # Verify copy
-            if os.path.getsize(quarantined_path) == 0:
-                print("Quarantine copy verification failed")
+            # Verify encrypted content before deleting the original.
+            with open(quarantined_path, "rb") as encrypted_file:
+                encrypted_payload = encrypted_file.read()
+            restored_payload = self._cipher.decrypt(encrypted_payload)
+            if hashlib.sha256(restored_payload).hexdigest() != file_hash:
+                os.remove(quarantined_path)
+                print("Quarantine integrity verification failed")
                 return None
             
             # Create entry
@@ -290,11 +291,24 @@ class QuarantineVault:
             if target_path is None:
                 target_path = entry_data['original_path']
             
-            # Ensure directory exists
+            target_path = os.path.abspath(target_path)
+            if os.path.exists(target_path):
+                print("Restore target already exists; refusing to overwrite")
+                return False
+
+            # The manifest may be modified; constrain reads to the vault files directory.
+            vault_root = os.path.realpath(self.files_path)
+            quarantined_path = os.path.realpath(entry_data['quarantined_path'])
+            if os.path.commonpath([vault_root, quarantined_path]) != vault_root:
+                print("Invalid quarantine path in manifest")
+                return False
+
             os.makedirs(os.path.dirname(target_path), exist_ok=True)
-            
-            # Decrypt and restore
-            if not self._decrypt_file(entry_data['quarantined_path'], target_path):
+            if not self._decrypt_file(quarantined_path, target_path):
+                return False
+            if self._calculate_hash(target_path) != entry_data['file_hash']:
+                os.remove(target_path)
+                print("Restored file integrity verification failed")
                 return False
             
             # Update manifest
