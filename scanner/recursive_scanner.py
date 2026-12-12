@@ -256,6 +256,10 @@ class RecursiveScanner:
             for filename in filenames:
                 file_path = os.path.join(dirpath, filename)
                 
+                # Never follow file symlinks unless the operator explicitly opts in.
+                if not self.follow_symlinks and os.path.islink(file_path):
+                    continue
+
                 # Check exclusions
                 if self.exclusion_manager.should_exclude(file_path):
                     continue
@@ -287,6 +291,8 @@ class RecursiveScanner:
         start_time = time.time()
         
         try:
+            if not self.follow_symlinks and os.path.islink(file_path):
+                raise OSError('Symbolic link scanning is disabled')
             file_size = os.path.getsize(file_path)
             _, extension = os.path.splitext(file_path)
             
