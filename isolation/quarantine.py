@@ -8,7 +8,6 @@ import hashlib
 import json
 import time
 import tarfile
-import base64
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
@@ -17,8 +16,6 @@ from datetime import datetime
 
 try:
     from cryptography.fernet import Fernet
-    from cryptography.hazmat.primitives import hashes
-    from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
     CRYPTO_AVAILABLE = True
 except ImportError:
     CRYPTO_AVAILABLE = False
@@ -152,24 +149,21 @@ class QuarantineVault:
             return False
     
     def _decrypt_file(self, source: str, destination: str) -> bool:
-        """Decrypt a file."""
+        """Decrypt a quarantined file; never copy encrypted bytes as plaintext."""
         if not self._cipher:
-            shutil.copy2(source, destination)
-            return True
-        
-        try:
-            with open(source, 'rb') as f:
-                encrypted = f.read()
-            
-            decrypted = self._cipher.decrypt(encrypted)
-            
-            with open(destination, 'wb') as f:
-                f.write(decrypted)
-            return True
-        except Exception as e:
-            print(f"Decryption error: {e}")
             return False
-    
+
+        try:
+            with open(source, "rb") as encrypted_file:
+                encrypted = encrypted_file.read()
+            decrypted = self._cipher.decrypt(encrypted)
+            with open(destination, "xb") as output_file:
+                output_file.write(decrypted)
+            return True
+        except Exception as exc:
+            print(f"Decryption error: {exc}")
+            return False
+
     def _generate_entry_id(self, file_path: str) -> str:
         """Generate unique entry ID."""
         timestamp = str(time.time())
