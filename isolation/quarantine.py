@@ -441,7 +441,7 @@ class QuarantineVault:
 
 if __name__ == "__main__":
     # Demo usage
-    vault = QuarantineVault(vault_path="/tmp/test_vault", encryption_enabled=False)
+    vault = QuarantineVault(vault_path="/tmp/test_vault")
     
     # Quarantine a file (would need real file in practice)
     print("Quarantine system initialized")
