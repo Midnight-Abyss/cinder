@@ -1,0 +1,35 @@
+# MalwareForge Upgrade Roadmap
+
+## Objective
+Evolve the current signature + ML scanner into a reproducible, evidence-led malware triage pipeline. Keep sample handling isolated and make every verdict explainable.
+
+## Priority map (each tier ordered easiest → hardest)
+
+### P0 — Safety and correctness
+1. Stabilize deterministic scanner tests and platform-independent fixtures. **Done:** CI scanner tests now pass after host exclusion behavior was isolated in tests.
+2. Validate file size, type, symlink handling and scan cancellation at every scanner entrypoint.
+3. Harden quarantine atomicity, permissions, encryption-key lifecycle and restore verification.
+4. Ensure no sample is executed outside an explicitly isolated analysis environment.
+
+### P1 — Evidence quality
+1. Normalize findings into a versioned schema with source, rule ID, file hash and timestamp.
+2. Add YARA rule provenance, versioning and regression fixtures.
+3. Separate static indicators from ML confidence; calibrate thresholds and record model version.
+4. Add signed, reproducible JSON/SARIF reports and chain-of-custody events.
+
+### P2 — Operational maturity
+1. Add a bounded worker queue, backpressure and cancellation.
+2. Add sandbox adapters behind an interface, with explicit opt-in and resource ceilings.
+3. Add Windows/macOS collectors while keeping unsupported checks clearly marked.
+4. Add SBOM, dependency audit and reproducible release packaging.
+
+### P3 — Advanced capabilities
+1. Calibrated model evaluation against a versioned corpus.
+2. Differential analysis and family clustering.
+3. Optional distributed analysis workers with signed evidence exchange.
+
+## Non-linear implementation workflow
+Take the smallest complete slice that unlocks the most value: implement → unit/integration tests → full regression → document → commit to `main`. Skip blocked integrations and continue independent evidence, safety or test work. Never weaken sample isolation to make a test pass.
+
+## Exit criteria
+A release is complete only when tests pass, findings are reproducible, quarantine operations are recoverable, and reports preserve evidence provenance.
