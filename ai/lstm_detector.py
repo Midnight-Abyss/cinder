@@ -190,21 +190,43 @@ class LSTMMalwareDetector:
         self.threshold = threshold
         self.device = torch.device('cpu')
         self.model = EmberLSTM(input_dim=FEATURE_DIM, hidden_dim=128, num_layers=2)
+        self.model_loaded = False
         self._load_model()
 
     def _load_model(self):
         if os.path.exists(self.model_path):
             try:
-                ckpt = torch.load(self.model_path, map_location=self.device, weights_only=False)
-                self.model.load_state_dict(ckpt['model_state'])
+                # Never unpickle arbitrary Python objects from a model file.
+                checkpoint = torch.load(
+                    self.model_path,
+                    map_location=self.device,
+                    weights_only=True
+                )
+                if isinstance(checkpoint, dict) and "model_state" in checkpoint:
+                    state_dict = checkpoint["model_state"]
+                    val_acc = checkpoint.get("val_acc", "unknown")
+                else:
+                    # train_lstm.py writes a plain state_dict.
+                    state_dict = checkpoint
+                    val_acc = "not recorded"
+
+                if not isinstance(state_dict, dict) or not state_dict:
+                    raise ValueError("Checkpoint does not contain a valid state_dict")
+                if not all(torch.is_tensor(value) for value in state_dict.values()):
+                    raise ValueError("Checkpoint contains non-tensor state values")
+
+                self.model.load_state_dict(state_dict, strict=True)
                 self.model.eval()
-                print(f"[LSTM] Loaded model (val_acc: {ckpt.get('val_acc', '?')})")
+                self.model_loaded = True
+                print(f"[LSTM] Loaded model (val_acc: {val_acc})")
             except Exception as e:
                 print(f"[LSTM] Load warning: {e}")
         else:
             print(f"[LSTM] Model not found at {self.model_path}")
 
     def predict_from_json(self, ember_json: dict) -> Tuple[float, str, float]:
+        if not self.model_loaded:
+            return 0.5, "UNKNOWN", 0.0
         vec = flatten_features(ember_json)
         tensor = torch.tensor(vec, dtype=torch.float32).unsqueeze(0)
         with torch.no_grad():
