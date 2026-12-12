@@ -192,3 +192,8 @@ MIT License - See LICENSE file for details
 
 ## Authors
 MalwareForge Development Teamtest
+
+
+## Engineering roadmap
+
+See [UPGRADE_ROADMAP.md](UPGRADE_ROADMAP.md) for prioritized gaps, implementation order and release gates.
