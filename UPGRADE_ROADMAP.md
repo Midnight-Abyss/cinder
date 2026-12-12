@@ -7,7 +7,7 @@ Evolve the current signature + ML scanner into a reproducible, evidence-led malw
 
 ### P0 — Safety and correctness
 1. Stabilize deterministic scanner tests and platform-independent fixtures. **Done:** CI scanner tests now pass after host exclusion behavior was isolated in tests.
-2. Validate file size, type, symlink handling and scan cancellation at every scanner entrypoint.
+2. Validate file size, type, symlink handling and scan cancellation at every scanner entrypoint. **Default recursive scan now skips file symlinks and rechecks before analysis; regression tests cover both collection and direct scan paths.**
 3. Harden quarantine atomicity, permissions, encryption-key lifecycle and restore verification.
 4. Ensure no sample is executed outside an explicitly isolated analysis environment.
 
