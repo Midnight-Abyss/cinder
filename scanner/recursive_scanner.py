@@ -105,20 +105,32 @@ class ExclusionManager:
         self.exclusion_patterns = [p for p in self.exclusion_patterns if p != path]
     
     def should_exclude(self, path: str) -> bool:
-        """Check if a path should be excluded."""
+        """Match exclusions by path ancestry or exact component, never substring."""
         normalized = os.path.normpath(path)
-        
-        # Check direct exclusions
-        for excl in self.exclusions:
-            if excl in normalized:
+        candidate = os.path.abspath(normalized)
+        components = {
+            os.path.normcase(part)
+            for part in normalized.replace("\\\\", os.sep).split(os.sep)
+            if part
+        }
+
+        for exclusion in self.exclusions:
+            excluded = os.path.normpath(exclusion)
+            if os.path.isabs(excluded):
+                try:
+                    if os.path.commonpath((candidate, os.path.abspath(excluded))) == os.path.abspath(excluded):
+                        return True
+                except ValueError:
+                    # Different Windows drives cannot share a common path.
+                    continue
+            elif os.path.normcase(excluded) in components:
                 return True
-        
-        # Check pattern matching
+
         import fnmatch
         for pattern in self.exclusion_patterns:
             if fnmatch.fnmatch(normalized, pattern) or fnmatch.fnmatch(os.path.basename(normalized), pattern):
                 return True
-        
+
         return False
 
 
