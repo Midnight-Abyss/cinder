@@ -346,6 +346,8 @@ class QuarantineVault:
             # Persist recovery information before removing the staged source.
             self.manifest.append(entry.to_dict())
             self._save_manifest()
+            # This is the commit point: after it, recovery must preserve
+            # the manifest-backed encrypted object and any remaining staged bytes.
             manifest_persisted = True
             try:
                 self._log_action("QUARANTINE_STAGED", entry.to_dict())
