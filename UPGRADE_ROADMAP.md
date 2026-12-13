@@ -83,3 +83,8 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - The staging path must be a regular `.quarantine-stage-*` file in the original parent directory. Recovery uses an atomic no-overwrite hard link and verifies the destination hash.
 - The manifest is marked `restored` and the audit event is persisted before the extra staging link is removed. If audit persistence fails, both staged and restored copies remain; read-only orphan discovery can surface leftover staging files.
 - No automatic startup recovery was introduced. Orphaned staging files without a manifest-bound entry remain inspection-only and require separate operator handling.
+
+## Implementation update — 2026-12-14 (quarantine object creation)
+
+- Encrypted quarantine objects are now created with exclusive, no-follow file creation and owner-only permissions, then flushed before the caller can persist a manifest reference.
+- A pre-existing path or symlink cannot be truncated or followed by the encryption writer. Regression coverage verifies a symlink target remains unchanged.
