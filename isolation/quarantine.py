@@ -176,9 +176,15 @@ class QuarantineVault:
                 data = f.read()
             
             encrypted = self._cipher.encrypt(data)
-            
-            with open(destination, 'wb') as f:
-                f.write(encrypted)
+
+            # The destination is created exclusively: never follow or truncate
+            # a pre-existing path inside the vault if another process races us.
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(destination, flags, 0o600)
+            with os.fdopen(descriptor, "wb") as encrypted_file:
+                encrypted_file.write(encrypted)
+                encrypted_file.flush()
+                os.fsync(encrypted_file.fileno())
             return True
         except Exception as e:
             print(f"Encryption error: {e}")
