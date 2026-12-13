@@ -98,3 +98,12 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 ## Cloud experiment implementation — 2026-12-14
 
 - Added an opt-in S3 ciphertext archive adapter with SHA-256 metadata verification, private-object encryption settings (AES256 by default or caller-supplied KMS key), and relative-key validation. It accepts already-encrypted payload bytes only; no AWS calls occur unless a caller injects a client.
+
+
+## Implementation update — 2026-12-14 (scanner exclusion precision)
+
+- Replaced substring-based path exclusions with path-ancestor checks for absolute exclusions and exact path-component matching for relative exclusions.
+- This prevents sibling paths such as `/tmpdir` from being silently excluded by a `/tmp` rule, and avoids suppressing `node_modules_backup` or `.gitconfig` because they contain an exclusion token.
+- Custom glob exclusions remain supported.
+- Added regression coverage for absolute-prefix siblings, exact directory components and custom patterns.
+- Validation: Cinder CI passed on commit `c26085f9`.
