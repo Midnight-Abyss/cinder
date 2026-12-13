@@ -279,6 +279,20 @@ class QuarantineVault:
             if not self._encrypt_file(staging_path, quarantined_path):
                 raise RuntimeError("Source encryption failed")
 
+            if not hmac.compare_digest(self._calculate_hash(staging_path), staged_hash):
+                try:
+                    os.remove(quarantined_path)
+                except OSError:
+                    pass
+                try:
+                    os.link(staging_path, file_path, follow_symlinks=False)
+                    os.unlink(staging_path)
+                    staging_path = None
+                    source_staged = False
+                except FileExistsError:
+                    print(f"Recovery required: changed staged source retained at {staging_path}")
+                raise RuntimeError("Staged source changed during encryption; source was preserved")
+
             with open(quarantined_path, "rb") as encrypted_file:
                 encrypted_payload = encrypted_file.read()
             restored_payload = self._cipher.decrypt(encrypted_payload)
