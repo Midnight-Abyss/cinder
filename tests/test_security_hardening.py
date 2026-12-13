@@ -96,3 +96,31 @@ def test_quarantine_refuses_bytes_that_differ_from_analyzed_snapshot(tmp_path):
     assert entry is None
     assert source.read_bytes() == payload
     assert list(Path(vault.files_path).iterdir()) == []
+
+
+
+def test_quarantine_manifest_corruption_fails_closed(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    vault_path = tmp_path / "vault"
+    metadata = vault_path / "metadata"
+    metadata.mkdir(parents=True)
+    (metadata / "manifest.json").write_text('{"truncated":', encoding="utf-8")
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        with pytest.raises(RuntimeError, match="refusing to initialize an empty vault"):
+            QuarantineVault(vault_path=str(vault_path))
+
+
+def test_quarantine_manifest_write_is_atomic_and_uses_absolute_vault_paths(tmp_path, monkeypatch):
+    key = Fernet.generate_key().decode("ascii")
+    relative_vault = tmp_path / "relative-vault"
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(relative_vault))
+        assert Path(vault.files_path).is_absolute()
+        assert Path(vault.metadata_path).is_absolute()
+        assert Path(vault.logs_path).is_absolute()
+
+        vault.manifest = [{"entry_id": "atomic-test"}]
+        vault._save_manifest()
+        assert json.loads(Path(vault.manifest_file).read_text(encoding="utf-8")) == vault.manifest
+        assert list(Path(vault.metadata_path).glob(".manifest-*.tmp")) == []
