@@ -46,7 +46,11 @@ def test_quarantine_encrypts_verifies_and_restores_file(tmp_path):
 
     with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
         vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
-        entry = vault.quarantine_file(str(source), malware_type="test")
+        entry = vault.quarantine_file(
+            str(source),
+            malware_type="test",
+            expected_sha256=hashlib.sha256(payload).hexdigest(),
+        )
 
         assert entry is not None
         assert not source.exists()
@@ -75,3 +79,20 @@ def test_quarantine_preserves_source_if_it_changes_during_encryption(tmp_path):
         assert entry is None
         assert source.read_bytes() == b"changed fixture"
         assert list(Path(vault.files_path).iterdir()) == []
+
+
+
+def test_quarantine_refuses_bytes_that_differ_from_analyzed_snapshot(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "changed-after-analysis.bin"
+    payload = b"current source bytes"
+    source.write_bytes(payload)
+    analyzed_hash = hashlib.sha256(b"different analyzed bytes").hexdigest()
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        entry = vault.quarantine_file(str(source), expected_sha256=analyzed_hash)
+
+    assert entry is None
+    assert source.read_bytes() == payload
+    assert list(Path(vault.files_path).iterdir()) == []
