@@ -43,3 +43,11 @@ A release is complete only when tests pass, findings are reproducible, quarantin
 - Auto-quarantine requires the original file to match the analyzed snapshot hash and atomically stages/rechecks the source before deletion. Legacy pathname callbacks remain for compatibility; integrations should migrate to the snapshot callback contract.
 
 This slice is committed to `main`. CI and regression-test status are tracked in the implementation batch report; unresolved higher-priority roadmap items remain open.
+
+
+## Implementation update — 2026-12-13 (quarantine audit failure recovery)
+
+- Audit-log failures after the quarantine manifest is committed no longer trigger an unsafe source rollback while leaving a manifest-backed encrypted copy behind.
+- A failure before staged-source cleanup retains the staged original and marks the manifest entry `failed` for operator recovery; a failure after cleanup retains the verified encrypted copy and marks the entry `failed`.
+- Exceptions after the manifest commit now preserve the manifest-backed state and avoid silently restoring the source over an already committed quarantine record.
+- Added regression coverage for staged and final audit-log failures. `FAILED` means operator review is required, not that the encrypted sample is corrupt.
