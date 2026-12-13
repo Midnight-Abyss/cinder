@@ -118,7 +118,9 @@ class ExclusionManager:
             excluded = os.path.normpath(exclusion)
             if os.path.isabs(excluded):
                 try:
-                    if os.path.commonpath((candidate, os.path.abspath(excluded))) == os.path.abspath(excluded):
+                    excluded_absolute = os.path.abspath(excluded)
+                    common = os.path.commonpath((candidate, excluded_absolute))
+                    if os.path.normcase(common) == os.path.normcase(excluded_absolute):
                         return True
                 except ValueError:
                     # Different Windows drives cannot share a common path.
