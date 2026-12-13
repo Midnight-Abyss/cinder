@@ -51,3 +51,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - A failure before staged-source cleanup retains the staged original and marks the manifest entry `failed` for operator recovery; a failure after cleanup retains the verified encrypted copy and marks the entry `failed`.
 - Exceptions after the manifest commit now preserve the manifest-backed state and avoid silently restoring the source over an already committed quarantine record.
 - Added regression coverage for staged and final audit-log failures. `FAILED` means operator review is required, not that the encrypted sample is corrupt.
+
+
+## Implementation update — 2026-12-13 (read-only quarantine recovery inspection)
+
+- Added `QuarantineVault.recovery_report()` to inspect manifest-backed quarantine entries without modifying samples.
+- The report checks whether a staged original remains, whether its bytes match the manifest SHA-256, and whether the encrypted object is still a regular file contained in the vault.
+- The report omits filesystem paths and marks failed, staged, or incomplete entries for operator review. It never restores, deletes, or decrypts samples.
+- Added regression assertions for both staged-source and post-cleanup audit failures. Cinder CI run 48 passed.
