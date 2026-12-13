@@ -5,6 +5,8 @@ Quarantine and Isolation System for malware containment.
 import os
 import shutil
 import hashlib
+import hmac
+import re
 import json
 import time
 import tarfile
@@ -175,7 +177,8 @@ class QuarantineVault:
         file_path: str,
         malware_type: str = "unknown",
         ai_score: float = 0.0,
-        metadata: Optional[Dict] = None
+        metadata: Optional[Dict] = None,
+        expected_sha256: Optional[str] = None
     ) -> Optional[QuarantineEntry]:
         """
         Quarantine a suspicious file.
@@ -213,6 +216,13 @@ class QuarantineVault:
         
         # Calculate file hash
         file_hash = self._calculate_hash(file_path)
+        if expected_sha256 is not None:
+            if not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256):
+                print("Invalid expected SHA-256; refusing quarantine")
+                return None
+            if not hmac.compare_digest(file_hash, expected_sha256.lower()):
+                print("Source hash differs from analyzed snapshot; refusing quarantine")
+                return None
         
         # Determine quarantine path
         ext = os.path.splitext(file_path)[1]
