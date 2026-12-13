@@ -66,3 +66,11 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Extended the read-only recovery report to scan source directories referenced by manifest entries for regular quarantine staging files with no manifest reference.
 - Orphaned staging files are reported for operator review. Discovery never restores, deletes, decrypts, renames, or otherwise mutates samples.
 - Added regression coverage proving orphan discovery preserves staged bytes and the original source.
+
+
+## Implementation update — 2026-12-13 (startup recovery visibility)
+
+- QuarantineVault now captures a read-only recovery report immediately after loading its manifest and initializing encryption.
+- Startup discovery includes unmanifested staging files in source-parent directories referenced by the manifest.
+- Added a regression test proving startup detection preserves both the orphaned staged bytes and the original path contents.
+- This is detection and operator visibility only: no startup restore, delete, decrypt, or automatic reconciliation is performed.
