@@ -141,11 +141,16 @@ class QuarantineVault:
             os.replace(temporary_path, self.manifest_file)
             temporary_path = ""
             # Persist the directory entry where supported.
-            directory_fd = os.open(directory, os.O_RDONLY)
             try:
-                os.fsync(directory_fd)
-            finally:
-                os.close(directory_fd)
+                directory_fd = os.open(directory, os.O_RDONLY)
+            except OSError:
+                # Some platforms do not permit opening directories for fsync.
+                directory_fd = None
+            if directory_fd is not None:
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
         finally:
             if temporary_path and os.path.exists(temporary_path):
                 os.unlink(temporary_path)
