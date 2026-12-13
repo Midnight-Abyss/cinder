@@ -110,7 +110,7 @@ class ExclusionManager:
         candidate = os.path.abspath(normalized)
         components = {
             os.path.normcase(part)
-            for part in normalized.replace("\\\\", os.sep).split(os.sep)
+            for part in normalized.replace("\\", os.sep).split(os.sep)
             if part
         }
 
