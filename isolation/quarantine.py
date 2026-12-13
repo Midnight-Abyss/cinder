@@ -85,9 +85,9 @@ class QuarantineVault:
         self.max_size_bytes = max_size_gb * 1024 * 1024 * 1024
         
         # Create vault directories
-        self.files_path = os.path.join(vault_path, "files")
-        self.metadata_path = os.path.join(vault_path, "metadata")
-        self.logs_path = os.path.join(vault_path, "logs")
+        self.files_path = os.path.join(self.vault_path, "files")
+        self.metadata_path = os.path.join(self.vault_path, "metadata")
+        self.logs_path = os.path.join(self.vault_path, "logs")
         
         for path in [self.files_path, self.metadata_path, self.logs_path]:
             os.makedirs(path, exist_ok=True)
@@ -112,19 +112,43 @@ class QuarantineVault:
             raise RuntimeError("Invalid MALWAREFORGE_QUARANTINE_FERNET_KEY") from exc
 
     def _load_manifest(self) -> List[Dict]:
-        """Load quarantine manifest."""
-        if os.path.exists(self.manifest_file):
-            try:
-                with open(self.manifest_file, 'r') as f:
-                    return json.load(f)
-            except Exception:
-                return []
-        return []
-    
+        """Load the manifest without masking corruption as an empty vault."""
+        if not os.path.exists(self.manifest_file):
+            return []
+        try:
+            with open(self.manifest_file, "r", encoding="utf-8") as manifest_file:
+                manifest = json.load(manifest_file)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError(
+                f"Quarantine manifest is unreadable; refusing to initialize an empty vault: {self.manifest_file}"
+            ) from exc
+        if not isinstance(manifest, list) or any(not isinstance(entry, dict) for entry in manifest):
+            raise RuntimeError(
+                f"Quarantine manifest has an invalid structure; refusing to initialize an empty vault: {self.manifest_file}"
+            )
+        return manifest
+
     def _save_manifest(self):
-        """Save quarantine manifest."""
-        with open(self.manifest_file, 'w') as f:
-            json.dump(self.manifest, f, indent=2)
+        """Atomically persist the manifest so a crash cannot truncate the active file."""
+        directory = os.path.dirname(self.manifest_file)
+        fd, temporary_path = tempfile.mkstemp(prefix=".manifest-", suffix=".tmp", dir=directory)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as manifest_file:
+                json.dump(self.manifest, manifest_file, indent=2)
+                manifest_file.write("\\n")
+                manifest_file.flush()
+                os.fsync(manifest_file.fileno())
+            os.replace(temporary_path, self.manifest_file)
+            temporary_path = ""
+            # Persist the directory entry where supported.
+            directory_fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        finally:
+            if temporary_path and os.path.exists(temporary_path):
+                os.unlink(temporary_path)
     
     def _calculate_hash(self, file_path: str) -> str:
         """Calculate SHA256 hash of a file."""
