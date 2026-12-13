@@ -525,6 +525,94 @@ class QuarantineVault:
                 continue
         return report
 
+    def recover_staged_source(
+        self,
+        entry_id: str,
+        *,
+        expected_sha256: str,
+        operator_approved: bool = False,
+    ) -> bool:
+        """Restore a manifest-bound staged original after explicit operator approval.
+
+        This method never overwrites an existing destination. It requires the
+        caller to repeat the expected SHA-256 and explicitly approve recovery.
+        The staged file is hard-linked to the original path first, preserving
+        the staged copy until the manifest and audit record have been saved.
+        """
+        if operator_approved is not True:
+            print("Staged-source recovery requires explicit operator approval")
+            return False
+        if not isinstance(expected_sha256, str) or not re.fullmatch(
+            r"[0-9a-fA-F]{64}", expected_sha256
+        ):
+            print("A valid expected SHA-256 is required")
+            return False
+
+        entry = self._get_entry(entry_id)
+        if not isinstance(entry, dict) or entry.get("status") != IsolationStatus.FAILED.value:
+            print("Only failed quarantine entries can use staged-source recovery")
+            return False
+        if not hmac.compare_digest(str(entry.get("file_hash", "")).lower(), expected_sha256.lower()):
+            print("Operator-supplied SHA-256 does not match the manifest")
+            return False
+
+        metadata = entry.get("metadata")
+        metadata = metadata if isinstance(metadata, dict) else {}
+        staging_path = metadata.get("staging_path")
+        original_path = entry.get("original_path")
+        if not isinstance(staging_path, str) or not staging_path or not isinstance(original_path, str) or not original_path:
+            print("Manifest does not identify a staged source and original path")
+            return False
+
+        original_absolute = os.path.abspath(original_path)
+        staging_absolute = os.path.abspath(staging_path)
+        original_parent = os.path.dirname(original_absolute)
+        if (
+            os.path.dirname(staging_absolute) != original_parent
+            or not os.path.basename(staging_absolute).startswith(".quarantine-stage-")
+        ):
+            print("Staging path is outside the expected original directory")
+            return False
+
+        try:
+            if os.path.lexists(original_absolute):
+                print("Recovery destination already exists; refusing to overwrite")
+                return False
+            staged_stat = os.stat(staging_absolute, follow_symlinks=False)
+            if not stat.S_ISREG(staged_stat.st_mode):
+                print("Staged source is not a regular file")
+                return False
+            staged_hash = self._calculate_hash(staging_absolute)
+            if not hmac.compare_digest(staged_hash, expected_sha256.lower()):
+                print("Staged source hash does not match the approved manifest hash")
+                return False
+
+            # link() is atomic and fails if the destination already exists.
+            os.link(staging_absolute, original_absolute, follow_symlinks=False)
+            if not hmac.compare_digest(self._calculate_hash(original_absolute), expected_sha256.lower()):
+                print("Recovered source failed post-link integrity verification")
+                return False
+
+            entry["status"] = IsolationStatus.RESTORED.value
+            entry["metadata"] = {
+                **metadata,
+                "staging_path": None,
+                "staged_source_recovered": True,
+            }
+            self._update_entry(entry)
+            self._log_action("RECOVER_STAGED_SOURCE", entry)
+
+            # Remove the extra staging link only after durable manifest and audit
+            # updates. If cleanup fails, read-only orphan discovery reports it.
+            os.unlink(staging_absolute)
+            return True
+        except FileExistsError:
+            print("Recovery destination appeared concurrently; refusing to overwrite")
+            return False
+        except OSError as exc:
+            print(f"Staged-source recovery failed; preserved bytes remain available: {exc}")
+            return False
+
     def restore_file(self, entry_id: str, target_path: Optional[str] = None) -> bool:
         """
         Restore a quarantined file.
