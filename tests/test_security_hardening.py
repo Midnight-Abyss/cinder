@@ -125,3 +125,50 @@ def test_quarantine_manifest_write_is_atomic_and_uses_absolute_vault_paths(tmp_p
         vault._save_manifest()
         assert json.loads(Path(vault.manifest_file).read_text(encoding="utf-8")) == vault.manifest
         assert list(Path(vault.metadata_path).glob(".manifest-*.tmp")) == []
+
+
+def test_quarantine_audit_failure_preserves_staged_source_for_recovery(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "audit-failure.bin"
+    payload = b"recoverable quarantine fixture"
+    source.write_bytes(payload)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        with patch.object(vault, "_log_action", side_effect=OSError("audit store unavailable")):
+            entry = vault.quarantine_file(str(source))
+
+        assert entry is not None
+        assert entry.status.value == "failed"
+        assert not source.exists()
+        staged = Path(entry.metadata["staging_path"])
+        assert staged.read_bytes() == payload
+        assert vault.verify_integrity(entry.entry_id) is True
+        persisted = vault._get_entry(entry.entry_id)
+        assert persisted["status"] == "failed"
+        assert persisted["metadata"]["staging_path"] == str(staged)
+
+
+def test_final_audit_failure_does_not_report_success_or_lose_encrypted_copy(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "final-audit-failure.bin"
+    source.write_bytes(b"verified encrypted fixture")
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        original_log = vault._log_action
+
+        def fail_final_log(action, entry):
+            if action == "QUARANTINE":
+                raise OSError("audit store unavailable")
+            original_log(action, entry)
+
+        with patch.object(vault, "_log_action", side_effect=fail_final_log):
+            entry = vault.quarantine_file(str(source))
+
+        assert entry is not None
+        assert entry.status.value == "failed"
+        assert not source.exists()
+        assert entry.metadata["staging_path"] is None
+        assert vault.verify_integrity(entry.entry_id) is True
+        assert vault._get_entry(entry.entry_id)["status"] == "failed"
