@@ -172,3 +172,26 @@ def test_final_audit_failure_does_not_report_success_or_lose_encrypted_copy(tmp_
         assert entry.metadata["staging_path"] is None
         assert vault.verify_integrity(entry.entry_id) is True
         assert vault._get_entry(entry.entry_id)["status"] == "failed"
+
+
+def test_manifest_update_failure_after_commit_keeps_staged_source(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "manifest-update-failure.bin"
+    payload = b"preserve staged source after metadata failure"
+    source.write_bytes(payload)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        with (
+            patch.object(vault, "_log_action", side_effect=OSError("audit unavailable")),
+            patch.object(vault, "_update_entry", side_effect=OSError("manifest unavailable")),
+        ):
+            entry = vault.quarantine_file(str(source))
+
+        assert entry is not None
+        assert entry.status.value == "failed"
+        assert not source.exists()
+        staged = Path(entry.metadata["staging_path"])
+        assert staged.read_bytes() == payload
+        assert Path(entry.quarantined_path).exists()
+        assert vault.verify_integrity(entry.entry_id) is True
