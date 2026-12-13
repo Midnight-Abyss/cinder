@@ -59,3 +59,10 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - The report checks whether a staged original remains, whether its bytes match the manifest SHA-256, and whether the encrypted object is still a regular file contained in the vault.
 - The report omits filesystem paths and marks failed, staged, or incomplete entries for operator review. It never restores, deletes, or decrypts samples.
 - Added regression assertions for both staged-source and post-cleanup audit failures. Cinder CI run 48 passed.
+
+
+## Implementation update — 2026-12-13 (orphan staging discovery)
+
+- Extended the read-only recovery report to scan source directories referenced by manifest entries for regular quarantine staging files with no manifest reference.
+- Orphaned staging files are reported for operator review. Discovery never restores, deletes, decrypts, renames, or otherwise mutates samples.
+- Added regression coverage proving orphan discovery preserves staged bytes and the original source.
