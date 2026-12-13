@@ -421,6 +421,73 @@ class QuarantineVault:
             print(f"Quarantine error: {e}")
             return None
     
+    def recovery_report(self) -> List[Dict]:
+        """Inspect manifest-backed quarantine recovery state without changing files.
+
+        The report intentionally omits filesystem paths. It never restores,
+        deletes, decrypts, or otherwise mutates a sample; operators must review
+        every entry marked as requiring recovery.
+        """
+        report = []
+        vault_root = os.path.realpath(self.files_path)
+        for entry in self.manifest:
+            status = entry.get("status")
+            if status not in {IsolationStatus.QUARANTINED.value, IsolationStatus.FAILED.value}:
+                continue
+
+            metadata = entry.get("metadata")
+            metadata = metadata if isinstance(metadata, dict) else {}
+            original_path = entry.get("original_path")
+            staging_path = metadata.get("staging_path")
+            expected_hash = entry.get("file_hash", "")
+            staging_present = False
+            staging_matches_manifest = False
+
+            if isinstance(staging_path, str) and staging_path and isinstance(original_path, str):
+                try:
+                    original_parent = os.path.dirname(os.path.abspath(original_path))
+                    staging_absolute = os.path.abspath(staging_path)
+                    staging_is_expected = (
+                        os.path.dirname(staging_absolute) == original_parent
+                        and os.path.basename(staging_absolute).startswith(".quarantine-stage-")
+                    )
+                    if staging_is_expected and os.path.lexists(staging_absolute):
+                        staged_stat = os.stat(staging_absolute, follow_symlinks=False)
+                        staging_present = stat.S_ISREG(staged_stat.st_mode)
+                        if staging_present and re.fullmatch(r"[0-9a-fA-F]{64}", expected_hash):
+                            staging_matches_manifest = hmac.compare_digest(
+                                self._calculate_hash(staging_absolute), expected_hash.lower()
+                            )
+                except OSError:
+                    staging_present = False
+                    staging_matches_manifest = False
+
+            encrypted_present = False
+            quarantined_path = entry.get("quarantined_path")
+            if isinstance(quarantined_path, str) and quarantined_path:
+                try:
+                    encrypted_absolute = os.path.realpath(quarantined_path)
+                    if os.path.commonpath([vault_root, encrypted_absolute]) == vault_root:
+                        encrypted_stat = os.stat(encrypted_absolute, follow_symlinks=False)
+                        encrypted_present = stat.S_ISREG(encrypted_stat.st_mode)
+                except (OSError, ValueError):
+                    encrypted_present = False
+
+            needs_review = (
+                status == IsolationStatus.FAILED.value
+                or staging_present
+                or not encrypted_present
+            )
+            report.append({
+                "entry_id": entry.get("entry_id"),
+                "status": status,
+                "staging_present": staging_present,
+                "staging_matches_manifest": staging_matches_manifest,
+                "encrypted_present": encrypted_present,
+                "needs_operator_review": needs_review,
+            })
+        return report
+
     def restore_file(self, entry_id: str, target_path: Optional[str] = None) -> bool:
         """
         Restore a quarantined file.
