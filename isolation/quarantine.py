@@ -237,6 +237,10 @@ class QuarantineVault:
             # snapshot is valid only for the bytes hashed above; if the source
             # changed during quarantine, preserve both copies and mark failure.
             if self._calculate_hash(file_path) != file_hash:
+                try:
+                    os.remove(quarantined_path)
+                except OSError:
+                    pass
                 print("Source changed during quarantine; original was preserved")
                 return None
 
