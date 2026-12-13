@@ -1,4 +1,7 @@
-# MalwareForge - AI-Powered Malware Analysis Toolkit
+# Cinder
+
+Local malware analysis, file triage, and quarantine tooling.
+
 
 ## Overview
 MalwareForge is a comprehensive malware analysis system combining **signature-based detection** with **LSTM neural networks** for AI-powered verification, isolation, and mitigation.
