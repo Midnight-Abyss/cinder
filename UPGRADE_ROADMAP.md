@@ -74,3 +74,12 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 - Startup discovery includes unmanifested staging files in source-parent directories referenced by the manifest.
 - Added a regression test proving startup detection preserves both the orphaned staged bytes and the original path contents.
 - This is detection and operator visibility only: no startup restore, delete, decrypt, or automatic reconciliation is performed.
+
+
+## Implementation update — 2026-12-13 (operator-approved staged-source recovery)
+
+- Added `QuarantineVault.recover_staged_source` for manifest-bound failed entries with a retained staging file.
+- Recovery requires an explicit `operator_approved=True` and a caller-supplied SHA-256 matching both the manifest and staged bytes.
+- The staging path must be a regular `.quarantine-stage-*` file in the original parent directory. Recovery uses an atomic no-overwrite hard link and verifies the destination hash.
+- The manifest is marked `restored` and the audit event is persisted before the extra staging link is removed. If audit persistence fails, both staged and restored copies remain; read-only orphan discovery can surface leftover staging files.
+- No automatic startup recovery was introduced. Orphaned staging files without a manifest-bound entry remain inspection-only and require separate operator handling.
