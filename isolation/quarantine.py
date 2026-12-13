@@ -10,6 +10,7 @@ import re
 import json
 import time
 import tarfile
+import tempfile
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
@@ -229,67 +230,89 @@ class QuarantineVault:
         quarantined_name = f"{entry_id}{ext}"
         quarantined_path = os.path.join(self.files_path, quarantined_name)
         
-        # Copy and optionally encrypt
+        # Atomically move the pathname into a same-directory staging slot before
+        # encrypting or deleting anything. The rename captures one directory entry;
+        # we then hash the staged inode and compare it with the analyzed snapshot.
+        # A concurrent replacement at the original pathname is never unlinked.
+        staging_fd = None
+        staging_path = None
         try:
-            if not self._encrypt_file(file_path, quarantined_path):
+            staging_fd, staging_path = tempfile.mkstemp(
+                prefix=".quarantine-stage-",
+                dir=os.path.dirname(file_path) or ".",
+            )
+            os.close(staging_fd)
+            staging_fd = None
+            os.replace(file_path, staging_path)
+
+            staged_stat = os.stat(staging_path, follow_symlinks=False)
+            if not os.path.isfile(staging_path) or os.path.islink(staging_path):
+                raise RuntimeError("Staged source is not a regular file")
+
+            staged_hash = self._calculate_hash(staging_path)
+            if not hmac.compare_digest(staged_hash, file_hash):
+                # Do not overwrite a path that another process may have created.
+                try:
+                    os.link(staging_path, file_path, follow_symlinks=False)
+                    os.unlink(staging_path)
+                    staging_path = None
+                except FileExistsError:
+                    # Preserve the captured bytes in the staging slot for operator recovery.
+                    pass
+                print("Source changed before atomic staging; no replacement path was removed")
                 return None
-            
-            # Verify encrypted content before deleting the original.
+
+            if expected_sha256 is not None and not hmac.compare_digest(staged_hash, expected_sha256.lower()):
+                try:
+                    os.link(staging_path, file_path, follow_symlinks=False)
+                    os.unlink(staging_path)
+                    staging_path = None
+                except FileExistsError:
+                    pass
+                print("Staged source differs from analyzed snapshot; refusing quarantine")
+                return None
+
+            if not self._encrypt_file(staging_path, quarantined_path):
+                raise RuntimeError("Source encryption failed")
+
             with open(quarantined_path, "rb") as encrypted_file:
                 encrypted_payload = encrypted_file.read()
             restored_payload = self._cipher.decrypt(encrypted_payload)
-            if hashlib.sha256(restored_payload).hexdigest() != file_hash:
+            if not hmac.compare_digest(hashlib.sha256(restored_payload).hexdigest(), staged_hash):
                 os.remove(quarantined_path)
-                print("Quarantine integrity verification failed")
-                return None
-            
-            # Re-check the source immediately before removing it. The encrypted
-            # snapshot is valid only for the bytes hashed above; if the source
-            # changed during quarantine, preserve both copies and mark failure.
-            if self._calculate_hash(file_path) != file_hash:
-                try:
-                    os.remove(quarantined_path)
-                except OSError:
-                    pass
-                print("Source changed during quarantine; original was preserved")
-                return None
+                raise RuntimeError("Quarantine integrity verification failed")
 
-            # Create entry
             entry = QuarantineEntry(
                 entry_id=entry_id,
                 original_path=file_path,
                 quarantined_path=quarantined_path,
-                file_hash=file_hash,
+                file_hash=staged_hash,
                 timestamp=timestamp,
                 malware_type=malware_type,
                 ai_score=ai_score,
                 status=IsolationStatus.QUARANTINED,
-                metadata=metadata or {}
+                metadata={**(metadata or {}), "staging_path": staging_path},
             )
-            
-            # Update manifest
+
+            # Persist recovery information before removing the staged source.
             self.manifest.append(entry.to_dict())
             self._save_manifest()
-            
-            # Log action
-            self._log_action("QUARANTINE", entry.to_dict())
-            
-            # Remove only the exact content that was verified and recorded.
+            self._log_action("QUARANTINE_STAGED", entry.to_dict())
+
             try:
-                if self._calculate_hash(file_path) != file_hash:
-                    entry.status = IsolationStatus.FAILED
-                    self._update_entry(entry.to_dict())
-                    print("Source changed before removal; quarantine snapshot retained")
-                    return entry
-                os.remove(file_path)
-            except Exception:
+                os.unlink(staging_path)
+                staging_path = None
+                entry.metadata["staging_path"] = None
+                self._update_entry(entry.to_dict())
+                self._log_action("QUARANTINE", entry.to_dict())
+            except OSError:
                 entry.status = IsolationStatus.FAILED
                 self._update_entry(entry.to_dict())
-                print("Original could not be removed; quarantine is not marked successful")
+                print("Encrypted snapshot is valid, but staged source cleanup failed; recovery is required")
                 return entry
-            
+
             return entry
-            
+
         except Exception as e:
             print(f"Quarantine error: {e}")
             return None
