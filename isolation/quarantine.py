@@ -233,6 +233,13 @@ class QuarantineVault:
                 print("Quarantine integrity verification failed")
                 return None
             
+            # Re-check the source immediately before removing it. The encrypted
+            # snapshot is valid only for the bytes hashed above; if the source
+            # changed during quarantine, preserve both copies and mark failure.
+            if self._calculate_hash(file_path) != file_hash:
+                print("Source changed during quarantine; original was preserved")
+                return None
+
             # Create entry
             entry = QuarantineEntry(
                 entry_id=entry_id,
@@ -253,11 +260,19 @@ class QuarantineVault:
             # Log action
             self._log_action("QUARANTINE", entry.to_dict())
             
-            # Remove original
+            # Remove only the exact content that was verified and recorded.
             try:
+                if self._calculate_hash(file_path) != file_hash:
+                    entry.status = IsolationStatus.FAILED
+                    self._update_entry(entry.to_dict())
+                    print("Source changed before removal; quarantine snapshot retained")
+                    return entry
                 os.remove(file_path)
             except Exception:
-                pass
+                entry.status = IsolationStatus.FAILED
+                self._update_entry(entry.to_dict())
+                print("Original could not be removed; quarantine is not marked successful")
+                return entry
             
             return entry
             
