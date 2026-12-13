@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from enum import Enum
 import hashlib
+import math
 
 
 class ScanPriority(Enum):
@@ -137,10 +138,22 @@ class RecursiveScanner:
         follow_symlinks: bool = False,
         timeout_per_file: float = 30.0
     ):
+        if not isinstance(max_workers, int) or isinstance(max_workers, bool) or max_workers < 1:
+            raise ValueError("max_workers must be a positive integer")
+        if not isinstance(max_file_size, int) or isinstance(max_file_size, bool) or max_file_size < 1:
+            raise ValueError("max_file_size must be a positive integer")
+        if (
+            not isinstance(timeout_per_file, (int, float))
+            or isinstance(timeout_per_file, bool)
+            or not math.isfinite(timeout_per_file)
+            or timeout_per_file <= 0
+        ):
+            raise ValueError("timeout_per_file must be a positive finite number")
+
         self.max_workers = max_workers
         self.max_file_size = max_file_size
         self.follow_symlinks = follow_symlinks
-        self.timeout_per_file = timeout_per_file
+        self.timeout_per_file = float(timeout_per_file)
         self.exclusion_manager = ExclusionManager()
         
         # Default extensions to scan
