@@ -344,7 +344,16 @@ class QuarantineVault:
             # Persist recovery information before removing the staged source.
             self.manifest.append(entry.to_dict())
             self._save_manifest()
-            self._log_action("QUARANTINE_STAGED", entry.to_dict())
+            try:
+                self._log_action("QUARANTINE_STAGED", entry.to_dict())
+            except Exception:
+                # The manifest and encrypted copy are already durable. Keep the
+                # captured source in its staging slot rather than rolling it back
+                # while leaving a manifest entry that claims quarantine succeeded.
+                entry.status = IsolationStatus.FAILED
+                self._update_entry(entry.to_dict())
+                print("Quarantine is recoverable, but staged audit logging failed; source retained for operator recovery")
+                return entry
 
             try:
                 os.unlink(staging_path)
@@ -352,11 +361,18 @@ class QuarantineVault:
                 source_staged = False
                 entry.metadata["staging_path"] = None
                 self._update_entry(entry.to_dict())
-                self._log_action("QUARANTINE", entry.to_dict())
             except OSError:
                 entry.status = IsolationStatus.FAILED
                 self._update_entry(entry.to_dict())
                 print("Encrypted snapshot is valid, but staged source cleanup failed; recovery is required")
+                return entry
+
+            try:
+                self._log_action("QUARANTINE", entry.to_dict())
+            except Exception:
+                entry.status = IsolationStatus.FAILED
+                self._update_entry(entry.to_dict())
+                print("Encrypted snapshot is valid, but final audit logging failed; operator review is required")
                 return entry
 
             return entry
