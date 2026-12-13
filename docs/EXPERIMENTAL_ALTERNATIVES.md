@@ -19,3 +19,7 @@ Do P0 first; then choose archive or queue based on measured need. Defer Batch un
 
 ## Acceptance
 No plaintext cloud upload, checksum verification, retry-safe writes, explicit opt-in, bounded objects, secret redaction and offline tests.
+
+## Mumbai-region AWS options
+
+- **Lambda Durable Functions** are available in ap-south-1. They can checkpoint orchestration and wait/retry without holding compute during waits; use them for scan coordination, not long-running CPU-heavy malware analysis. Keep heavy workloads on an isolated Batch/ECS worker. Official availability: https://aws.amazon.com/about-aws/whats-new/2025/12/lambda-durable-functions-14-additional-regions/.
