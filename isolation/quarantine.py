@@ -267,6 +267,8 @@ class QuarantineVault:
         staging_fd = None
         staging_path = None
         source_staged = False
+        manifest_persisted = False
+        entry = None
         try:
             staging_fd, staging_path = tempfile.mkstemp(
                 prefix=".quarantine-stage-",
@@ -344,6 +346,7 @@ class QuarantineVault:
             # Persist recovery information before removing the staged source.
             self.manifest.append(entry.to_dict())
             self._save_manifest()
+            manifest_persisted = True
             try:
                 self._log_action("QUARANTINE_STAGED", entry.to_dict())
             except Exception:
@@ -383,6 +386,21 @@ class QuarantineVault:
                     os.close(staging_fd)
                 except OSError:
                     pass
+            if manifest_persisted:
+                # Once the manifest references the encrypted object, never
+                # silently roll the source back. Preserve any staged bytes and
+                # mark the in-memory entry failed for operator reconciliation.
+                if entry is not None:
+                    entry.status = IsolationStatus.FAILED
+                    try:
+                        self._update_entry(entry.to_dict())
+                    except Exception:
+                        pass
+                if staging_path and os.path.lexists(staging_path):
+                    print(f"Recovery required: manifest-backed staged source retained at {staging_path}")
+                print(f"Quarantine requires operator recovery: {e}")
+                return entry
+
             if staging_path and os.path.lexists(staging_path):
                 if not source_staged:
                     try:
