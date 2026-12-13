@@ -486,6 +486,40 @@ class QuarantineVault:
                 "encrypted_present": encrypted_present,
                 "needs_operator_review": needs_review,
             })
+        # Discover staging files left behind before a manifest commit. This is
+        # read-only: no sample is moved, deleted, decrypted, or restored.
+        known_staging = {
+            os.path.abspath(item["metadata"]["staging_path"])
+            for item in self.manifest
+            if isinstance(item.get("metadata"), dict)
+            and isinstance(item["metadata"].get("staging_path"), str)
+            and item["metadata"].get("staging_path")
+        }
+        inspected_parents = set()
+        for item in self.manifest:
+            original_path = item.get("original_path")
+            if not isinstance(original_path, str) or not original_path:
+                continue
+            parent = os.path.dirname(os.path.abspath(original_path)) or os.curdir
+            if parent in inspected_parents:
+                continue
+            inspected_parents.add(parent)
+            try:
+                with os.scandir(parent) as children:
+                    for child in children:
+                        if child.name.startswith(".quarantine-stage-") and child.is_file(follow_symlinks=False):
+                            staged_path = os.path.abspath(child.path)
+                            if staged_path not in known_staging:
+                                report.append({
+                                    "entry_id": None,
+                                    "status": "orphaned_staging",
+                                    "staging_present": True,
+                                    "staging_matches_manifest": False,
+                                    "encrypted_present": False,
+                                    "needs_operator_review": True,
+                                })
+            except OSError:
+                continue
         return report
 
     def restore_file(self, entry_id: str, target_path: Optional[str] = None) -> bool:
