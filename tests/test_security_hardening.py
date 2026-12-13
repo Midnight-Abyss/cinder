@@ -158,6 +158,33 @@ def test_quarantine_audit_failure_preserves_staged_source_for_recovery(tmp_path)
         }]
 
 
+def test_startup_recovery_report_discovers_orphaned_staging_without_mutation(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "interrupted-startup.bin"
+    source.write_bytes(b"original")
+    orphan = tmp_path / ".quarantine-stage-startup"
+    orphan.write_bytes(b"preserve at startup")
+    vault_root = tmp_path / "vault"
+    metadata = vault_root / "metadata"
+    metadata.mkdir(parents=True)
+    manifest = [{
+        "entry_id": "startup-fixture",
+        "original_path": str(source),
+        "quarantined_path": str(vault_root / "files" / "missing.enc"),
+        "file_hash": hashlib.sha256(b"original").hexdigest(),
+        "status": "failed",
+        "metadata": {},
+    }]
+    (metadata / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(vault_root))
+
+    assert any(row["status"] == "orphaned_staging" for row in vault.startup_recovery_report)
+    assert orphan.read_bytes() == b"preserve at startup"
+    assert source.read_bytes() == b"original"
+
+
 def test_recovery_report_discovers_unmanifested_staging_without_mutating_it(tmp_path):
     key = Fernet.generate_key().decode("ascii")
     source = tmp_path / "interrupted.bin"
