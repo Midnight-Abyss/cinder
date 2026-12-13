@@ -171,23 +171,44 @@ class QuarantineVault:
         if not self._cipher:
             return False
         
+        descriptor = None
+        created_identity = None
         try:
-            with open(source, 'rb') as f:
-                data = f.read()
-            
+            with open(source, "rb") as source_file:
+                data = source_file.read()
+
             encrypted = self._cipher.encrypt(data)
 
-            # The destination is created exclusively: never follow or truncate
-            # a pre-existing path inside the vault if another process races us.
+            # Exclusive creation prevents following or truncating a pre-existing
+            # vault path. Track the created inode so failure cleanup cannot unlink
+            # a replacement installed by another process.
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
             descriptor = os.open(destination, flags, 0o600)
+            created_stat = os.fstat(descriptor)
+            created_identity = (created_stat.st_dev, created_stat.st_ino)
             with os.fdopen(descriptor, "wb") as encrypted_file:
+                descriptor = None
                 encrypted_file.write(encrypted)
                 encrypted_file.flush()
                 os.fsync(encrypted_file.fileno())
             return True
-        except Exception as e:
-            print(f"Encryption error: {e}")
+        except Exception as exc:
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+            if created_identity is not None:
+                try:
+                    current = os.stat(destination, follow_symlinks=False)
+                    if (
+                        stat.S_ISREG(current.st_mode)
+                        and (current.st_dev, current.st_ino) == created_identity
+                    ):
+                        os.unlink(destination)
+                except OSError:
+                    pass
+            print(f"Encryption error: {type(exc).__name__}")
             return False
     
     def _decrypt_file(self, source: str, destination: str) -> bool:
