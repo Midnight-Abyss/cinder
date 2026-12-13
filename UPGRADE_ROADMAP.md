@@ -93,3 +93,8 @@ This slice is committed to `main`. CI and regression-test status are tracked in 
 ## Cloud experimentation plan — 2026-12-14
 
 A project-specific alternatives matrix and prioritized, non-linear implementation path is maintained in [docs/EXPERIMENTAL_ALTERNATIVES.md](docs/EXPERIMENTAL_ALTERNATIVES.md). The plan separates low-risk local contract work, opt-in cloud prototypes, and production-only validation. No paid AWS resources or external provider accounts were provisioned as part of this planning commit. Local/offline behavior remains the baseline; provider migrations require parity tests and explicit operational approval.
+
+
+## Cloud experiment implementation — 2026-12-14
+
+- Added an opt-in S3 ciphertext archive adapter with SHA-256 metadata verification, private-object encryption settings (AES256 by default or caller-supplied KMS key), and relative-key validation. It accepts already-encrypted payload bytes only; no AWS calls occur unless a caller injects a client.
