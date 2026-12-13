@@ -158,6 +158,38 @@ def test_quarantine_audit_failure_preserves_staged_source_for_recovery(tmp_path)
         }]
 
 
+def test_recovery_report_discovers_unmanifested_staging_without_mutating_it(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "interrupted.bin"
+    source.write_bytes(b"original")
+    orphan = tmp_path / ".quarantine-stage-interrupted"
+    orphan.write_bytes(b"preserve me")
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        vault.manifest = [{
+            "entry_id": "fixture",
+            "original_path": str(source),
+            "quarantined_path": str(Path(vault.files_path) / "missing.enc"),
+            "file_hash": hashlib.sha256(b"original").hexdigest(),
+            "status": "failed",
+            "metadata": {},
+        }]
+        report = vault.recovery_report()
+
+    orphan_rows = [row for row in report if row["status"] == "orphaned_staging"]
+    assert orphan_rows == [{
+        "entry_id": None,
+        "status": "orphaned_staging",
+        "staging_present": True,
+        "staging_matches_manifest": False,
+        "encrypted_present": False,
+        "needs_operator_review": True,
+    }]
+    assert orphan.read_bytes() == b"preserve me"
+    assert source.read_bytes() == b"original"
+
+
 def test_final_audit_failure_does_not_report_success_or_lose_encrypted_copy(tmp_path):
     key = Fernet.generate_key().decode("ascii")
     source = tmp_path / "final-audit-failure.bin"
