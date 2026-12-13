@@ -214,3 +214,8 @@ Recovery refuses an existing destination, validates the manifest and staged-file
 ## Engineering roadmap
 
 See [UPGRADE_ROADMAP.md](UPGRADE_ROADMAP.md) for prioritized gaps, implementation order and release gates.
+
+
+## Quarantine write safety
+
+Encrypted vault objects are created exclusively with no-follow semantics and owner-only permissions. Existing paths and symlinks are not overwritten by the encryption writer. Quarantine recovery remains operator-guided; malware samples are not executed by the scanner or recovery workflow.
