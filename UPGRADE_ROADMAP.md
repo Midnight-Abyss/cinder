@@ -39,5 +39,7 @@ A release is complete only when tests pass, findings are reproducible, quarantin
 
 ### Quarantine integrity
 - Re-hash the source after encryption and immediately before removal. If source bytes change, preserve the source, clean up the failed encrypted snapshot, and do not report quarantine success.
+- Added snapshot-based scanner callbacks: analysis receives a private read-only snapshot and its SHA-256, while the scanner verifies the pinned source inode and content did not change during analysis.
+- Auto-quarantine requires the original file to match the analyzed snapshot hash and atomically stages/rechecks the source before deletion. Legacy pathname callbacks remain for compatibility; integrations should migrate to the snapshot callback contract.
 
 This slice is committed to `main`. CI and regression-test status are tracked in the implementation batch report; unresolved higher-priority roadmap items remain open.

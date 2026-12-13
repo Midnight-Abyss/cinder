@@ -166,8 +166,10 @@ class MalwareForgeTUI:
         malicious_files = []
         suspicious_files = []
 
-        def analyze_callback(file_path: str):
-            result = self.analyze_file(file_path)
+        def analyze_callback(file_path: str, snapshot_path: str, sha256: str):
+            result = self.analyze_file(snapshot_path)
+            result['file'] = file_path
+            result['sha256'] = sha256
             results.append(result)
             if result['verdict'] == 'MALICIOUS':
                 malicious_files.append((file_path, result))
@@ -182,7 +184,7 @@ class MalwareForgeTUI:
 
         with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"), BarColumn(), TextColumn("[cyan]{task.completed}[/cyan]"), TimeElapsedColumn(), console=self.console) as progress:
             task = progress.add_task("[cyan]Scanning...", total=None)
-            self.scanner.scan_directory(directory, scan_callback=analyze_callback)
+            self.scanner.scan_directory(directory, scan_snapshot_callback=analyze_callback)
             progress.update(task, completed=len(results))
 
         table = Table(title="[bold]Scan Results[/bold]", box=Box.DOUBLE)
@@ -198,7 +200,7 @@ class MalwareForgeTUI:
         if malicious_files and auto_quar and not self.dry_run:
             self.console.print(f"\n[*] Quarantining {len(malicious_files)} malicious files...")
             for fp, res in malicious_files:
-                entry = self.quarantine.quarantine_file(fp, malware_type='SCAN_DETECTED', ai_score=res['combined_score'])
+                entry = self.quarantine.quarantine_file(fp, malware_type='SCAN_DETECTED', ai_score=res['combined_score'], expected_sha256=res['sha256'])
                 if entry:
                     self.console.print(f"  [green]+[/green] {fp} -> {entry.entry_id}")
 

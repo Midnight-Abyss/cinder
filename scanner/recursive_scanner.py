@@ -10,6 +10,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from enum import Enum
 import hashlib
 import math
+import stat
+import tempfile
 
 
 class ScanPriority(Enum):
@@ -29,6 +31,7 @@ class ScanResult:
     ai_score: float = 0.0
     ai_classification: str = "unknown"
     error: Optional[str] = None
+    sha256: Optional[str] = None
 
 
 @dataclass
@@ -191,7 +194,8 @@ class RecursiveScanner:
     def scan_directory(
         self,
         root_path: str,
-        scan_callback: Optional[Callable[[str], dict]] = None
+        scan_callback: Optional[Callable[[str], dict]] = None,
+        scan_snapshot_callback: Optional[Callable[[str, str, str], dict]] = None
     ) -> List[ScanResult]:
         """
         Scan a directory recursively.
@@ -203,6 +207,8 @@ class RecursiveScanner:
         Returns:
             List of ScanResult objects
         """
+        if scan_callback is not None and scan_snapshot_callback is not None:
+            raise ValueError("Use either scan_callback or scan_snapshot_callback, not both")
         self._cancel_requested = False
         self.stats = ScanStats(start_time=time.time())
         
@@ -217,7 +223,7 @@ class RecursiveScanner:
             for file_path in files_to_scan:
                 if self._cancel_requested:
                     break
-                result = self._scan_single_file(file_path, scan_callback)
+                result = self._scan_single_file(file_path, scan_callback, scan_snapshot_callback)
                 results.append(result)
                 self._update_stats(result)
                 self._report_progress()
@@ -225,7 +231,7 @@ class RecursiveScanner:
             # Multi-threaded parallel scanning
             with ThreadPoolExecutor(max_workers=self.max_workers) as executor:
                 futures = {
-                    executor.submit(self._scan_single_file, fp, scan_callback): fp
+                    executor.submit(self._scan_single_file, fp, scan_callback, scan_snapshot_callback): fp
                     for fp in files_to_scan
                 }
                 
@@ -298,45 +304,103 @@ class RecursiveScanner:
     def _scan_single_file(
         self,
         file_path: str,
-        scan_callback: Optional[Callable[[str], dict]]
+        scan_callback: Optional[Callable[[str], dict]],
+        scan_snapshot_callback: Optional[Callable[[str, str, str], dict]] = None
     ) -> ScanResult:
-        """Scan a single file."""
+        """Scan one pinned file identity; snapshot callbacks analyze immutable bytes."""
         start_time = time.time()
-        
+        snapshot_path = None
         try:
             if not self.follow_symlinks and os.path.islink(file_path):
-                raise OSError('Symbolic link scanning is disabled')
-            file_size = os.path.getsize(file_path)
-            _, extension = os.path.splitext(file_path)
-            
-            result = ScanResult(
-                file_path=file_path,
-                size=file_size,
-                extension=extension.lower(),
-                scan_time=start_time,
-                status="completed"
-            )
-            
-            if scan_callback:
-                scan_data = scan_callback(file_path)
-                result.signatures = scan_data.get('signatures', [])
-                result.ai_score = scan_data.get('ai_score', 0.0)
-                result.ai_classification = scan_data.get('ai_classification', 'unknown')
-                result.status = scan_data.get('status', result.status)
-            
-        except Exception as e:
+                raise OSError("Symbolic link scanning is disabled")
+            flags = os.O_RDONLY | getattr(os, "O_BINARY", 0)
+            if hasattr(os, "O_NOFOLLOW"):
+                flags |= os.O_NOFOLLOW
+            descriptor = os.open(file_path, flags)
+            with os.fdopen(descriptor, "rb", closefd=True) as source:
+                before = os.fstat(source.fileno())
+                if not stat.S_ISREG(before.st_mode):
+                    raise OSError("Only regular files can be scanned")
+                if before.st_size > self.max_file_size:
+                    raise OSError("File exceeds configured scan size limit")
+                payload = source.read(self.max_file_size + 1)
+                if len(payload) > self.max_file_size:
+                    raise OSError("File exceeds configured scan size limit")
+                digest = hashlib.sha256(payload).hexdigest()
+                _, extension = os.path.splitext(file_path)
+                result = ScanResult(
+                    file_path=file_path,
+                    size=len(payload),
+                    extension=extension.lower(),
+                    scan_time=0,
+                    status="completed",
+                    sha256=digest,
+                )
+
+                if scan_snapshot_callback is not None:
+                    fd, snapshot_path = tempfile.mkstemp(prefix="cinder-scan-", suffix=extension)
+                    try:
+                        with os.fdopen(fd, "wb") as snapshot:
+                            snapshot.write(payload)
+                            snapshot.flush()
+                            os.fsync(snapshot.fileno())
+                        os.chmod(snapshot_path, 0o400)
+                        scan_data = scan_snapshot_callback(file_path, snapshot_path, digest)
+                        with open(snapshot_path, "rb") as snapshot:
+                            if hashlib.sha256(snapshot.read()).hexdigest() != digest:
+                                raise OSError("Analysis snapshot changed during callback")
+                    finally:
+                        if snapshot_path and os.path.exists(snapshot_path):
+                            os.chmod(snapshot_path, 0o600)
+                            os.unlink(snapshot_path)
+                        snapshot_path = None
+                elif scan_callback is not None:
+                    # Compatibility path: new integrations should use the snapshot callback.
+                    scan_data = scan_callback(file_path)
+                else:
+                    scan_data = {}
+
+                source.seek(0)
+                current_hash = hashlib.sha256()
+                for chunk in iter(lambda: source.read(65536), b""):
+                    current_hash.update(chunk)
+                after = os.fstat(source.fileno())
+                try:
+                    path_stat = os.stat(file_path, follow_symlinks=False)
+                except OSError as exc:
+                    raise OSError("Source path changed or disappeared during analysis") from exc
+                if (
+                    (before.st_dev, before.st_ino) != (after.st_dev, after.st_ino)
+                    or (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
+                    or (before.st_dev, before.st_ino) != (path_stat.st_dev, path_stat.st_ino)
+                    or current_hash.hexdigest() != digest
+                ):
+                    raise OSError("Source file changed during analysis")
+
+                result.signatures = scan_data.get("signatures", [])
+                result.ai_score = scan_data.get("ai_score", 0.0)
+                result.ai_classification = scan_data.get("ai_classification", "unknown")
+                result.status = scan_data.get("status", result.status)
+        except Exception as exc:
             result = ScanResult(
                 file_path=file_path,
                 size=0,
                 extension=os.path.splitext(file_path)[1],
-                scan_time=time.time() - start_time,
+                scan_time=0,
                 status="error",
-                error=str(e)
+                error=str(exc),
             )
-        
+        finally:
+            if snapshot_path and os.path.exists(snapshot_path):
+                try:
+                    os.chmod(snapshot_path, 0o600)
+                    os.unlink(snapshot_path)
+                except OSError:
+                    pass
+
         result.scan_time = time.time() - start_time
         return result
-    
+
     def _update_stats(self, result: ScanResult):
         """Update scan statistics."""
         self.stats.scanned_files += 1
