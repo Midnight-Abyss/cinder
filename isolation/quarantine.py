@@ -237,6 +237,7 @@ class QuarantineVault:
         # A concurrent replacement at the original pathname is never unlinked.
         staging_fd = None
         staging_path = None
+        source_staged = False
         try:
             staging_fd, staging_path = tempfile.mkstemp(
                 prefix=".quarantine-stage-",
@@ -245,6 +246,7 @@ class QuarantineVault:
             os.close(staging_fd)
             staging_fd = None
             os.replace(file_path, staging_path)
+            source_staged = True
 
             staged_stat = os.stat(staging_path, follow_symlinks=False)
             if not stat.S_ISREG(staged_stat.st_mode):
@@ -257,6 +259,7 @@ class QuarantineVault:
                     os.link(staging_path, file_path, follow_symlinks=False)
                     os.unlink(staging_path)
                     staging_path = None
+                    source_staged = False
                 except FileExistsError:
                     # Preserve the captured bytes in the staging slot for operator recovery.
                     pass
@@ -303,6 +306,7 @@ class QuarantineVault:
             try:
                 os.unlink(staging_path)
                 staging_path = None
+                source_staged = False
                 entry.metadata["staging_path"] = None
                 self._update_entry(entry.to_dict())
                 self._log_action("QUARANTINE", entry.to_dict())
@@ -321,14 +325,20 @@ class QuarantineVault:
                 except OSError:
                     pass
             if staging_path and os.path.lexists(staging_path):
-                try:
-                    # Restore without replacing a path another process created.
-                    os.link(staging_path, file_path, follow_symlinks=False)
-                    os.unlink(staging_path)
-                except FileExistsError:
-                    print(f"Recovery required: staged source retained at {staging_path}")
-                except OSError as recovery_error:
-                    print(f"Recovery required: staged source retained at {staging_path}: {recovery_error}")
+                if not source_staged:
+                    try:
+                        os.unlink(staging_path)
+                    except OSError:
+                        pass
+                else:
+                    try:
+                        # Restore without replacing a path another process created.
+                        os.link(staging_path, file_path, follow_symlinks=False)
+                        os.unlink(staging_path)
+                    except FileExistsError:
+                        print(f"Recovery required: staged source retained at {staging_path}")
+                    except OSError as recovery_error:
+                        print(f"Recovery required: staged source retained at {staging_path}: {recovery_error}")
             print(f"Quarantine error: {e}")
             return None
     
