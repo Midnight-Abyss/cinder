@@ -135,7 +135,7 @@ class QuarantineVault:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as manifest_file:
                 json.dump(self.manifest, manifest_file, indent=2)
-                manifest_file.write("\\n")
+                manifest_file.write("\n")
                 manifest_file.flush()
                 os.fsync(manifest_file.fileno())
             os.replace(temporary_path, self.manifest_file)
