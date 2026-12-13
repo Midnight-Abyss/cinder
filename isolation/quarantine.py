@@ -98,6 +98,9 @@ class QuarantineVault:
         
         # Initialize encryption cipher
         self._cipher = self._init_cipher()
+        # Surface interrupted quarantine work immediately after startup. This is
+        # deliberately read-only; operators decide how to recover preserved bytes.
+        self.startup_recovery_report = self.recovery_report()
     
     def _init_cipher(self):
         """Load a Fernet key supplied by the operator or an external secret manager."""
