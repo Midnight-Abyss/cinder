@@ -249,3 +249,62 @@ def test_final_audit_failure_does_not_report_success_or_lose_encrypted_copy(tmp_
             "encrypted_present": True,
             "needs_operator_review": True,
         }]
+
+
+def test_staged_source_recovery_requires_approval_and_manifest_hash(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "recovery-approved.bin"
+    payload = b"operator approved recovery fixture"
+    source.write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        with patch.object(vault, "_log_action", side_effect=OSError("audit unavailable")):
+            entry = vault.quarantine_file(str(source))
+        assert entry is not None
+        assert entry.status.value == "failed"
+        staged = Path(entry.metadata["staging_path"])
+
+        assert vault.recover_staged_source(
+            entry.entry_id, expected_sha256=digest, operator_approved=False
+        ) is False
+        assert vault.recover_staged_source(
+            entry.entry_id, expected_sha256="0" * 64, operator_approved=True
+        ) is False
+        assert staged.read_bytes() == payload
+        assert not source.exists()
+
+        with patch.object(vault, "_log_action"):
+            assert vault.recover_staged_source(
+                entry.entry_id, expected_sha256=digest, operator_approved=True
+            ) is True
+
+        assert source.read_bytes() == payload
+        assert not staged.exists()
+        persisted = vault._get_entry(entry.entry_id)
+        assert persisted["status"] == "restored"
+        assert persisted["metadata"]["staged_source_recovered"] is True
+        assert persisted["metadata"]["staging_path"] is None
+
+
+def test_staged_source_recovery_never_overwrites_existing_destination(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "recovery-no-overwrite.bin"
+    payload = b"preserve staged source"
+    source.write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        with patch.object(vault, "_log_action", side_effect=OSError("audit unavailable")):
+            entry = vault.quarantine_file(str(source))
+        assert entry is not None
+        staged = Path(entry.metadata["staging_path"])
+        source.write_bytes(b"operator-created replacement")
+
+        assert vault.recover_staged_source(
+            entry.entry_id, expected_sha256=digest, operator_approved=True
+        ) is False
+        assert source.read_bytes() == b"operator-created replacement"
+        assert staged.read_bytes() == payload
