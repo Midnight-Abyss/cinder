@@ -322,3 +322,30 @@ def test_quarantine_encrypted_object_creation_never_follows_existing_symlink(tmp
         destination.symlink_to(sentinel)
         assert vault._encrypt_file(str(source), str(destination)) is False
         assert sentinel.read_bytes() == b"do-not-overwrite"
+
+
+def test_quarantine_encryption_failure_removes_only_its_partial_object(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "sample.bin"
+    source.write_bytes(b"fixture")
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        destination = Path(vault.files_path) / "partial.enc"
+        with patch("isolation.quarantine.os.fsync", side_effect=OSError("simulated flush failure")):
+            assert vault._encrypt_file(str(source), str(destination)) is False
+        assert not destination.exists()
+
+
+def test_quarantine_encryption_error_does_not_log_raw_exception_details(tmp_path, capsys):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "sensitive-source-name.bin"
+    source.write_bytes(b"fixture")
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        destination = Path(vault.files_path) / "failed.enc"
+        with patch("isolation.quarantine.os.fsync", side_effect=OSError("secret-path-detail")):
+            assert vault._encrypt_file(str(source), str(destination)) is False
+    output = capsys.readouterr().out
+    assert "OSError" in output
+    assert "secret-path-detail" not in output
+    assert str(source) not in output
