@@ -1,4 +1,4 @@
-name: MalwareForge CI
+name: Cinder | Malware Analysis CI
 
 on:
   push:
