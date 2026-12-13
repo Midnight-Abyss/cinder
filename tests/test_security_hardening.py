@@ -308,3 +308,17 @@ def test_staged_source_recovery_never_overwrites_existing_destination(tmp_path):
         ) is False
         assert source.read_bytes() == b"operator-created replacement"
         assert staged.read_bytes() == payload
+
+
+def test_quarantine_encrypted_object_creation_never_follows_existing_symlink(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "sample.bin"
+    source.write_bytes(b"fixture")
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        destination = Path(vault.files_path) / "preexisting.enc"
+        sentinel = tmp_path / "sentinel"
+        sentinel.write_bytes(b"do-not-overwrite")
+        destination.symlink_to(sentinel)
+        assert vault._encrypt_file(str(source), str(destination)) is False
+        assert sentinel.read_bytes() == b"do-not-overwrite"
