@@ -197,6 +197,20 @@ MIT License - See LICENSE file for details
 MalwareForge Development Teamtest
 
 
+### Recovering a failed staged quarantine
+
+A retained staged original is not restored automatically. First inspect `vault.startup_recovery_report` or call `vault.recovery_report()`. For a manifest-backed failed entry, an operator may explicitly recover it after independently confirming the entry ID and SHA-256:
+
+```python
+recovered = vault.recover_staged_source(
+    entry_id,
+    expected_sha256="EXPECTED_64_CHARACTER_SHA256",
+    operator_approved=True,
+)
+```
+
+Recovery refuses an existing destination, validates the manifest and staged-file hashes, and records an audit event. This API does not recover unmanifested orphan files; preserve those for manual forensic review.
+
 ## Engineering roadmap
 
 See [UPGRADE_ROADMAP.md](UPGRADE_ROADMAP.md) for prioritized gaps, implementation order and release gates.
