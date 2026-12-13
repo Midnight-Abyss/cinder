@@ -33,3 +33,11 @@ Take the smallest complete slice that unlocks the most value: implement → unit
 
 ## Exit criteria
 A release is complete only when tests pass, findings are reproducible, quarantine operations are recoverable, and reports preserve evidence provenance.
+
+
+## Implementation update — 2026-12-13
+
+### Quarantine integrity
+- Re-hash the source after encryption and immediately before removal. If source bytes change, preserve the source, clean up the failed encrypted snapshot, and do not report quarantine success.
+
+This slice is committed to `main`. CI and regression-test status are tracked in the implementation batch report; unresolved higher-priority roadmap items remain open.
