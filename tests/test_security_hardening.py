@@ -147,6 +147,15 @@ def test_quarantine_audit_failure_preserves_staged_source_for_recovery(tmp_path)
         persisted = vault._get_entry(entry.entry_id)
         assert persisted["status"] == "failed"
         assert persisted["metadata"]["staging_path"] == str(staged)
+        recovery = vault.recovery_report()
+        assert recovery == [{
+            "entry_id": entry.entry_id,
+            "status": "failed",
+            "staging_present": True,
+            "staging_matches_manifest": True,
+            "encrypted_present": True,
+            "needs_operator_review": True,
+        }]
 
 
 def test_final_audit_failure_does_not_report_success_or_lose_encrypted_copy(tmp_path):
@@ -172,3 +181,12 @@ def test_final_audit_failure_does_not_report_success_or_lose_encrypted_copy(tmp_
         assert entry.metadata["staging_path"] is None
         assert vault.verify_integrity(entry.entry_id) is True
         assert vault._get_entry(entry.entry_id)["status"] == "failed"
+        recovery = vault.recovery_report()
+        assert recovery == [{
+            "entry_id": entry.entry_id,
+            "status": "failed",
+            "staging_present": False,
+            "staging_matches_manifest": False,
+            "encrypted_present": True,
+            "needs_operator_review": True,
+        }]
