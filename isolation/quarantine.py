@@ -11,6 +11,7 @@ import json
 import time
 import tarfile
 import tempfile
+import stat
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
@@ -246,7 +247,7 @@ class QuarantineVault:
             os.replace(file_path, staging_path)
 
             staged_stat = os.stat(staging_path, follow_symlinks=False)
-            if not os.path.isfile(staging_path) or os.path.islink(staging_path):
+            if not stat.S_ISREG(staged_stat.st_mode):
                 raise RuntimeError("Staged source is not a regular file")
 
             staged_hash = self._calculate_hash(staging_path)
@@ -314,6 +315,20 @@ class QuarantineVault:
             return entry
 
         except Exception as e:
+            if staging_fd is not None:
+                try:
+                    os.close(staging_fd)
+                except OSError:
+                    pass
+            if staging_path and os.path.lexists(staging_path):
+                try:
+                    # Restore without replacing a path another process created.
+                    os.link(staging_path, file_path, follow_symlinks=False)
+                    os.unlink(staging_path)
+                except FileExistsError:
+                    print(f"Recovery required: staged source retained at {staging_path}")
+                except OSError as recovery_error:
+                    print(f"Recovery required: staged source retained at {staging_path}: {recovery_error}")
             print(f"Quarantine error: {e}")
             return None
     
