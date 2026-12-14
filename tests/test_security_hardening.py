@@ -498,3 +498,17 @@ def test_permanent_quarantine_delete_is_descriptor_anchored_and_rejects_symlink(
         assert vault.delete_file(entry.entry_id, permanent=True) is True
         assert not encrypted.exists()
         assert vault._get_entry(entry.entry_id)["status"] == "deleted"
+
+
+def test_quarantine_vault_rejects_symlinked_private_directory(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    vault_root = tmp_path / "vault"
+    vault_root.mkdir()
+    (vault_root / "files").symlink_to(outside, target_is_directory=True)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        with pytest.raises(RuntimeError, match="real directories"):
+            QuarantineVault(vault_path=str(vault_root))
+    assert list(outside.iterdir()) == []
