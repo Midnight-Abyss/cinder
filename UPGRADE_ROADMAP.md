@@ -115,3 +115,12 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Added a regression test asserting both exception text and the analyzed source path are absent from the returned result.
 - This is diagnostic-data minimization only. AI-unavailable verdict semantics and the remaining scanner snapshot/TOCTOU boundary remain separate release gates.
 - Validation: CI run pending for commit `270f72edb84370d762715b2b87ef8b9f6fe0a286`.
+
+
+## Implementation update — 2026-12-14 (AI-unavailable verdict integrity)
+
+- An enabled AI stage that fails now produces an explicit `INCONCLUSIVE` verdict when signature evidence is absent; it can no longer silently become `CLEAN` because the AI score defaulted to zero.
+- A known-malware hash remains `MALICIOUS` even if AI is unavailable. Independent YARA/signature evidence remains `SUSPICIOUS`.
+- Directory scan callbacks now preserve the analysis verdict, and scanner statistics track inconclusive results separately rather than counting them as clean.
+- Explicit signature-only mode (`use_ai=False`) retains its existing signature-based semantics.
+- Regression tests cover unavailable inference, independent hash evidence, and signature-only mode. This is verdict-integrity hardening, not a claim of model accuracy or full sample-isolation completion.
