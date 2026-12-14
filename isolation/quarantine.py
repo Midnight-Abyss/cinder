@@ -60,6 +60,33 @@ class QuarantineEntry:
         }
 
 
+def _prepare_private_directory(path: str) -> None:
+    """Create or validate a vault directory with owner-only access.
+
+    Final-component symlinks, non-directories and directories owned by another
+    POSIX user are rejected. Existing directory permissions are tightened to
+    0700 before the vault reads or writes its contents.
+    """
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    metadata = os.lstat(path)
+    if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISDIR(metadata.st_mode):
+        raise RuntimeError("Quarantine vault directories must be real directories, not symlinks")
+    if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
+        raise RuntimeError("Quarantine vault directory must be owned by the service user")
+    try:
+        os.chmod(path, 0o700, follow_symlinks=False)
+    except (NotImplementedError, TypeError):
+        if os.name == "nt":
+            os.chmod(path, 0o700)
+        else:
+            raise RuntimeError("Cannot enforce private quarantine directory permissions")
+    verified = os.lstat(path)
+    if stat.S_ISLNK(verified.st_mode) or not stat.S_ISDIR(verified.st_mode):
+        raise RuntimeError("Quarantine vault directory changed during initialization")
+    if os.name != "nt" and stat.S_IMODE(verified.st_mode) & 0o077:
+        raise RuntimeError("Quarantine vault directory is accessible by group or other users")
+
+
 class QuarantineVault:
     """
     Secure quarantine vault for suspicious/malicious files.
@@ -91,8 +118,9 @@ class QuarantineVault:
         self.metadata_path = os.path.join(self.vault_path, "metadata")
         self.logs_path = os.path.join(self.vault_path, "logs")
         
+        _prepare_private_directory(self.vault_path)
         for path in [self.files_path, self.metadata_path, self.logs_path]:
-            os.makedirs(path, exist_ok=True)
+            _prepare_private_directory(path)
         
         # Initialize metadata storage
         self.manifest_file = os.path.join(self.metadata_path, "manifest.json")
