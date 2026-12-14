@@ -156,3 +156,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Platforms without descriptor-relative open support fail closed rather than falling back to an unanchored pathname deletion.
 - Added regression coverage for symlink replacement preserving an external sentinel and for successful deletion of a regular vault object.
 - Residual risk is explicit: a process with write access to the vault directory under the same UID may race the final stat/unlink pair. The vault directory must remain inaccessible to untrusted same-UID processes; this change narrows but does not eliminate all same-UID TOCTOU.
+
+
+## Implementation update — 2026-12-14 (private vault directory boundary)
+
+- Vault root, files, metadata and logs directories are now created/validated as real directories; final-component symlinks and non-directories are rejected.
+- On POSIX, each directory must be owned by the service UID and is tightened to mode 0700 before vault access. Initialization fails closed if private permissions cannot be enforced.
+- Added regression coverage for a symlinked files directory, verifying the external target is not modified.
+- This protects against other local users but does not eliminate races by a malicious process running under the same service UID. Keep the service identity dedicated and the vault directory inaccessible to untrusted same-UID processes.
