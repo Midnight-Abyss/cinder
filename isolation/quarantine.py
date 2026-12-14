@@ -820,6 +820,8 @@ class QuarantineVault:
             return False
         
         try:
+            if not isinstance(entry_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", entry_id) is None:
+                raise ValueError("Invalid quarantine entry ID")
             quarantined_path = self._validated_quarantine_path(entry_data)
             with tarfile.open(export_path, 'w:gz') as tar:
                 # Add metadata
