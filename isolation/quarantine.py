@@ -640,6 +640,31 @@ class QuarantineVault:
             print(f"Staged-source recovery failed; preserved bytes remain available: {exc}")
             return False
 
+    def _validated_quarantine_path(self, entry_data: Dict) -> str:
+        """Resolve only regular quarantine objects directly inside the vault.
+
+        Manifest contents are mutable local data, not trusted filesystem paths.
+        Requiring a direct child and rejecting symlinks prevents manifest path
+        traversal into arbitrary host files.
+        """
+        raw_path = entry_data.get("quarantined_path")
+        if not isinstance(raw_path, str) or not raw_path:
+            raise ValueError("Quarantine manifest entry has no valid object path")
+        vault_root = os.path.realpath(self.files_path)
+        candidate = os.path.abspath(raw_path)
+        if os.path.dirname(candidate) != vault_root:
+            raise ValueError("Quarantine object is outside the vault files directory")
+        try:
+            metadata = os.lstat(candidate)
+        except OSError as exc:
+            raise ValueError("Quarantine object is unavailable") from exc
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ValueError("Quarantine object must be a regular file")
+        resolved = os.path.realpath(candidate)
+        if os.path.dirname(resolved) != vault_root:
+            raise ValueError("Quarantine object resolves outside the vault files directory")
+        return candidate
+
     def restore_file(self, entry_id: str, target_path: Optional[str] = None) -> bool:
         """
         Restore a quarantined file.
@@ -665,12 +690,8 @@ class QuarantineVault:
                 print("Restore target already exists; refusing to overwrite")
                 return False
 
-            # The manifest may be modified; constrain reads to the vault files directory.
-            vault_root = os.path.realpath(self.files_path)
-            quarantined_path = os.path.realpath(entry_data['quarantined_path'])
-            if os.path.commonpath([vault_root, quarantined_path]) != vault_root:
-                print("Invalid quarantine path in manifest")
-                return False
+            # The manifest may be modified; never trust its filesystem path.
+            quarantined_path = self._validated_quarantine_path(entry_data)
 
             os.makedirs(os.path.dirname(target_path), exist_ok=True)
             if not self._decrypt_file(quarantined_path, target_path):
@@ -711,8 +732,8 @@ class QuarantineVault:
         try:
             if permanent:
                 # Permanently delete the file
-                if os.path.exists(entry_data['quarantined_path']):
-                    os.remove(entry_data['quarantined_path'])
+                quarantined_path = self._validated_quarantine_path(entry_data)
+                os.remove(quarantined_path)
             
             # Update manifest
             entry_data['status'] = IsolationStatus.DELETED.value
@@ -779,13 +800,14 @@ class QuarantineVault:
             return False
         
         try:
-            # For encrypted files, decrypt first
-            temp_path = entry_data['quarantined_path'] + '.verify'
-            if self._decrypt_file(entry_data['quarantined_path'], temp_path):
+            # For encrypted files, decrypt first. Manifest paths are untrusted.
+            quarantined_path = self._validated_quarantine_path(entry_data)
+            temp_path = quarantined_path + '.verify'
+            if self._decrypt_file(quarantined_path, temp_path):
                 current_hash = self._calculate_hash(temp_path)
                 os.remove(temp_path)
             else:
-                current_hash = self._calculate_hash(entry_data['quarantined_path'])
+                current_hash = self._calculate_hash(quarantined_path)
             
             return current_hash == entry_data['file_hash']
         except Exception:
@@ -798,6 +820,7 @@ class QuarantineVault:
             return False
         
         try:
+            quarantined_path = self._validated_quarantine_path(entry_data)
             with tarfile.open(export_path, 'w:gz') as tar:
                 # Add metadata
                 metadata_file = os.path.join(self.metadata_path, f"{entry_id}.json")
@@ -806,7 +829,7 @@ class QuarantineVault:
                 tar.add(metadata_file, arcname=f"{entry_id}/metadata.json")
                 
                 # Add quarantined file
-                tar.add(entry_data['quarantined_path'], arcname=f"{entry_id}/sample")
+                tar.add(quarantined_path, arcname=f"{entry_id}/sample")
             
             return True
         except Exception as e:
