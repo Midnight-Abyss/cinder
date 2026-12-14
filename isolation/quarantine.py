@@ -73,13 +73,10 @@ def _prepare_private_directory(path: str) -> None:
         raise RuntimeError("Quarantine vault directories must be real directories, not symlinks")
     if hasattr(os, "geteuid") and metadata.st_uid != os.geteuid():
         raise RuntimeError("Quarantine vault directory must be owned by the service user")
-    try:
-        os.chmod(path, 0o700, follow_symlinks=False)
-    except (NotImplementedError, TypeError):
-        if os.name == "nt":
-            os.chmod(path, 0o700)
-        else:
-            raise RuntimeError("Cannot enforce private quarantine directory permissions")
+    if os.name != "nt" and stat.S_IMODE(metadata.st_mode) & 0o077:
+        # Do not chmod arbitrary existing paths (including system directories).
+        # Operators must provision the dedicated vault directories as 0700.
+        raise RuntimeError("Quarantine vault directories must already have private 0700 permissions")
     verified = os.lstat(path)
     if stat.S_ISLNK(verified.st_mode) or not stat.S_ISDIR(verified.st_mode):
         raise RuntimeError("Quarantine vault directory changed during initialization")
