@@ -114,4 +114,4 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - AI inference failures now expose only the exception class and an explicit `unavailable` status; raw exception messages are not serialized into analysis results because they can disclose host paths or sample metadata.
 - Added a regression test asserting both exception text and the analyzed source path are absent from the returned result.
 - This is diagnostic-data minimization only. AI-unavailable verdict semantics and the remaining scanner snapshot/TOCTOU boundary remain separate release gates.
-- Validation: CI run pending for commit `dc0f0d8b0a67d7148770d1c87d8b2c0be9c68293`.
+- Validation: CI run pending for commit `270f72edb84370d762715b2b87ef8b9f6fe0a286`.
