@@ -491,8 +491,10 @@ def test_permanent_quarantine_delete_is_descriptor_anchored_and_rejects_symlink(
         assert encrypted.is_symlink()
 
         encrypted.unlink()
-        # Recreate a valid manifest-backed object through the vault writer.
-        assert vault._encrypt_file(str(source), str(encrypted)) is True
+        # Recreate a regular encrypted object for the positive deletion case.
+        replacement_source = tmp_path / "replacement-fixture.bin"
+        replacement_source.write_bytes(b"forensic fixture - never execute")
+        assert vault._encrypt_file(str(replacement_source), str(encrypted)) is True
         assert vault.delete_file(entry.entry_id, permanent=True) is True
         assert not encrypted.exists()
         assert vault._get_entry(entry.entry_id)["status"] == "deleted"
