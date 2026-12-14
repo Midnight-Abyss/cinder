@@ -12,6 +12,8 @@ import time
 import tarfile
 import tempfile
 import stat
+import io
+from contextlib import contextmanager
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
 from enum import Enum
@@ -665,6 +667,65 @@ class QuarantineVault:
             raise ValueError("Quarantine object resolves outside the vault files directory")
         return candidate
 
+    @contextmanager
+    def _open_quarantine_object(self, entry_data: Dict):
+        """Open a manifest object by directory-relative descriptor, never by a re-used path.
+
+        O_NOFOLLOW rejects a symlink at the final component. Where dir_fd is
+        supported, the vault directory is opened once and the object is opened
+        relative to that stable directory descriptor. The yielded descriptor
+        remains bound to the opened inode if its pathname is later replaced.
+        """
+        path = self._validated_quarantine_path(entry_data)
+        name = os.path.basename(path)
+        directory_fd = None
+        object_fd = None
+        try:
+            nofollow = getattr(os, "O_NOFOLLOW", 0)
+            if os.open in getattr(os, "supports_dir_fd", set()) and hasattr(os, "O_DIRECTORY"):
+                directory_fd = os.open(
+                    self.files_path,
+                    os.O_RDONLY | os.O_DIRECTORY | nofollow,
+                )
+                object_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=directory_fd)
+                current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            else:
+                object_fd = os.open(path, os.O_RDONLY | nofollow)
+                current = os.stat(path, follow_symlinks=False)
+
+            opened = os.fstat(object_fd)
+            if not stat.S_ISREG(opened.st_mode):
+                raise ValueError("Quarantine object must be a regular file")
+            if not stat.S_ISREG(current.st_mode) or (
+                opened.st_dev, opened.st_ino
+            ) != (current.st_dev, current.st_ino):
+                raise ValueError("Quarantine object changed while it was being opened")
+
+            file_object = os.fdopen(object_fd, "rb")
+            object_fd = None
+            try:
+                yield file_object, opened
+            finally:
+                file_object.close()
+        finally:
+            if object_fd is not None:
+                os.close(object_fd)
+            if directory_fd is not None:
+                os.close(directory_fd)
+
+    def _decrypt_quarantine_object(self, entry_data: Dict, destination: str) -> bool:
+        """Decrypt from an already-opened quarantine inode into an exclusive target."""
+        try:
+            with self._open_quarantine_object(entry_data) as (encrypted_file, _metadata):
+                encrypted = encrypted_file.read()
+            decrypted = self._cipher.decrypt(encrypted)
+            with open(destination, "xb") as output_file:
+                output_file.write(decrypted)
+            return True
+        except Exception as exc:
+            print(f"Decryption error: {type(exc).__name__}")
+            return False
+
     def restore_file(self, entry_id: str, target_path: Optional[str] = None) -> bool:
         """
         Restore a quarantined file.
@@ -690,11 +751,10 @@ class QuarantineVault:
                 print("Restore target already exists; refusing to overwrite")
                 return False
 
-            # The manifest may be modified; never trust its filesystem path.
-            quarantined_path = self._validated_quarantine_path(entry_data)
-
+            # Decrypt through an opened, no-follow descriptor rather than reopening
+            # a pathname after validation.
             os.makedirs(os.path.dirname(target_path), exist_ok=True)
-            if not self._decrypt_file(quarantined_path, target_path):
+            if not self._decrypt_quarantine_object(entry_data, target_path):
                 return False
             if self._calculate_hash(target_path) != entry_data['file_hash']:
                 os.remove(target_path)
@@ -800,16 +860,12 @@ class QuarantineVault:
             return False
         
         try:
-            # For encrypted files, decrypt first. Manifest paths are untrusted.
-            quarantined_path = self._validated_quarantine_path(entry_data)
-            temp_path = quarantined_path + '.verify'
-            if self._decrypt_file(quarantined_path, temp_path):
-                current_hash = self._calculate_hash(temp_path)
-                os.remove(temp_path)
-            else:
-                current_hash = self._calculate_hash(quarantined_path)
-            
-            return current_hash == entry_data['file_hash']
+            # Read and decrypt from the opened inode. A pathname replacement
+            # after open cannot redirect this integrity check to another file.
+            with self._open_quarantine_object(entry_data) as (encrypted_file, _metadata):
+                plaintext = self._cipher.decrypt(encrypted_file.read())
+            current_hash = hashlib.sha256(plaintext).hexdigest()
+            return hmac.compare_digest(current_hash, entry_data['file_hash'])
         except Exception:
             return False
     
@@ -822,16 +878,24 @@ class QuarantineVault:
         try:
             if not isinstance(entry_id, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", entry_id) is None:
                 raise ValueError("Invalid quarantine entry ID")
-            quarantined_path = self._validated_quarantine_path(entry_data)
-            with tarfile.open(export_path, 'w:gz') as tar:
-                # Add metadata
-                metadata_file = os.path.join(self.metadata_path, f"{entry_id}.json")
-                with open(metadata_file, 'w') as f:
-                    json.dump(entry_data, f, indent=2)
-                tar.add(metadata_file, arcname=f"{entry_id}/metadata.json")
-                
-                # Add quarantined file
-                tar.add(quarantined_path, arcname=f"{entry_id}/sample")
+            with self._open_quarantine_object(entry_data) as (sample_file, metadata):
+                encrypted_payload = sample_file.read()
+                plaintext = self._cipher.decrypt(encrypted_payload)
+                if not hmac.compare_digest(
+                    hashlib.sha256(plaintext).hexdigest(), entry_data['file_hash']
+                ):
+                    raise ValueError("Quarantine object does not match the manifest hash")
+                sample_file.seek(0)
+
+                metadata_payload = json.dumps(entry_data, indent=2).encode("utf-8")
+                with tarfile.open(export_path, 'w:gz') as tar:
+                    metadata_info = tarfile.TarInfo(f"{entry_id}/metadata.json")
+                    metadata_info.size = len(metadata_payload)
+                    tar.addfile(metadata_info, io.BytesIO(metadata_payload))
+
+                    sample_info = tarfile.TarInfo(f"{entry_id}/sample")
+                    sample_info.size = metadata.st_size
+                    tar.addfile(sample_info, sample_file)
             
             return True
         except Exception as e:
