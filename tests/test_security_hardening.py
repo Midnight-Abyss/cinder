@@ -505,7 +505,8 @@ def test_quarantine_vault_rejects_symlinked_private_directory(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     vault_root = tmp_path / "vault"
-    vault_root.mkdir()
+    vault_root.mkdir(mode=0o700)
+    vault_root.chmod(0o700)
     (vault_root / "files").symlink_to(outside, target_is_directory=True)
 
     with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
