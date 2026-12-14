@@ -888,18 +888,46 @@ class QuarantineVault:
                 sample_file.seek(0)
 
                 metadata_payload = json.dumps(entry_data, indent=2).encode("utf-8")
-                with tarfile.open(export_path, 'w:gz') as tar:
-                    metadata_info = tarfile.TarInfo(f"{entry_id}/metadata.json")
-                    metadata_info.size = len(metadata_payload)
-                    tar.addfile(metadata_info, io.BytesIO(metadata_payload))
+                # Evidence exports must never truncate or follow an existing path.
+                # Exclusive creation also makes retries explicit instead of
+                # silently replacing previously collected evidence.
+                export_fd = os.open(
+                    export_path,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                    0o600,
+                )
+                export_stat = os.fstat(export_fd)
+                try:
+                    with os.fdopen(export_fd, "wb") as export_file:
+                        export_fd = -1
+                        with tarfile.open(fileobj=export_file, mode="w:gz") as tar:
+                            metadata_info = tarfile.TarInfo(f"{entry_id}/metadata.json")
+                            metadata_info.size = len(metadata_payload)
+                            tar.addfile(metadata_info, io.BytesIO(metadata_payload))
 
-                    sample_info = tarfile.TarInfo(f"{entry_id}/sample")
-                    sample_info.size = metadata.st_size
-                    tar.addfile(sample_info, sample_file)
-            
+                            sample_info = tarfile.TarInfo(f"{entry_id}/sample")
+                            sample_info.size = metadata.st_size
+                            tar.addfile(sample_info, sample_file)
+                        export_file.flush()
+                        os.fsync(export_file.fileno())
+                except Exception:
+                    try:
+                        current = os.stat(export_path, follow_symlinks=False)
+                        if (
+                            stat.S_ISREG(current.st_mode)
+                            and (current.st_dev, current.st_ino) == (export_stat.st_dev, export_stat.st_ino)
+                        ):
+                            os.unlink(export_path)
+                    except OSError:
+                        pass
+                    raise
+                finally:
+                    if export_fd >= 0:
+                        os.close(export_fd)
+
             return True
         except Exception as e:
-            print(f"Export error: {e}")
+            print(f"Export error: {type(e).__name__}")
             return False
 
 
