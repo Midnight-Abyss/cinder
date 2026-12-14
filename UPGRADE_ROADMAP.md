@@ -148,3 +148,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Existing files and symlinks are rejected rather than truncated or followed. Failed partial exports are cleaned up only when the path still identifies the inode created by this operation.
 - The archive is flushed and fsynced before success is returned; export tests verify symlink-target preservation, permissions, archive payload integrity and no-overwrite behavior.
 - This hardens the export destination boundary. It does not claim to eliminate same-UID concurrent mutation of a user-controlled parent directory.
+
+
+## Implementation update — 2026-12-14 (descriptor-anchored permanent deletion)
+
+- Permanent quarantine deletion now opens the vault directory with directory/no-follow flags, opens the target object relative to that pinned directory descriptor without following symlinks, checks regular-file type and device/inode identity, then unlinks relative to the same directory descriptor and fsyncs the directory.
+- Platforms without descriptor-relative open support fail closed rather than falling back to an unanchored pathname deletion.
+- Added regression coverage for symlink replacement preserving an external sentinel and for successful deletion of a regular vault object.
+- Residual risk is explicit: a process with write access to the vault directory under the same UID may race the final stat/unlink pair. The vault directory must remain inaccessible to untrusted same-UID processes; this change narrows but does not eliminate all same-UID TOCTOU.
