@@ -774,6 +774,41 @@ class QuarantineVault:
             print(f"Restore error: {e}")
             return False
     
+    def _unlink_quarantine_object(self, entry_data: Dict) -> None:
+        """Unlink the exact validated vault object through a pinned directory FD.
+
+        The parent directory is opened without following its final symlink.
+        The object is opened without following symlinks and its inode is compared
+        with a no-follow directory-relative stat before unlinking. This narrows
+        pathname races; a process with write access to the vault directory under
+        the same UID can still race the final stat/unlink pair.
+        """
+        path = self._validated_quarantine_path(entry_data)
+        name = os.path.basename(path)
+        if os.open not in getattr(os, "supports_dir_fd", set()) or not hasattr(os, "O_DIRECTORY"):
+            raise RuntimeError("Descriptor-relative quarantine deletion is unavailable on this platform")
+
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
+        directory_fd = os.open(
+            self.files_path,
+            os.O_RDONLY | os.O_DIRECTORY | nofollow,
+        )
+        object_fd = None
+        try:
+            object_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=directory_fd)
+            opened = os.fstat(object_fd)
+            current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(current.st_mode):
+                raise ValueError("Quarantine object must be a regular file")
+            if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+                raise ValueError("Quarantine object changed while deletion was being prepared")
+            os.unlink(name, dir_fd=directory_fd)
+            os.fsync(directory_fd)
+        finally:
+            if object_fd is not None:
+                os.close(object_fd)
+            os.close(directory_fd)
+
     def delete_file(self, entry_id: str, permanent: bool = False) -> bool:
         """
         Delete a quarantined file.
@@ -792,8 +827,7 @@ class QuarantineVault:
         try:
             if permanent:
                 # Permanently delete the file
-                quarantined_path = self._validated_quarantine_path(entry_data)
-                os.remove(quarantined_path)
+                self._unlink_quarantine_object(entry_data)
             
             # Update manifest
             entry_data['status'] = IsolationStatus.DELETED.value
