@@ -164,3 +164,9 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - On POSIX, each directory must be owned by the service UID and is tightened to mode 0700 before vault access. Initialization fails closed if private permissions cannot be enforced.
 - Added regression coverage for a symlinked files directory, verifying the external target is not modified.
 - This protects against other local users but does not eliminate races by a malicious process running under the same service UID. Keep the service identity dedicated and the vault directory inaccessible to untrusted same-UID processes.
+
+
+### Vault permission enforcement safety refinement
+
+- Initialization no longer changes permissions on an existing directory. Newly created vault directories use mode 0700; existing directories must already be service-user-owned and private or initialization fails.
+- This avoids surprising permission changes to arbitrary paths if an operator supplies an unsafe vault location. Provision the dedicated vault path explicitly before starting the service.
