@@ -401,6 +401,46 @@ def test_manifest_symlink_object_is_rejected_for_destructive_operations(tmp_path
     assert link.is_symlink()
 
 
+def test_evidence_export_refuses_existing_symlink_without_touching_target(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "export-source.bin"
+    source.write_bytes(b"evidence sample")
+    sentinel = tmp_path / "sentinel.bin"
+    sentinel.write_bytes(b"preserve existing evidence")
+    export_link = tmp_path / "evidence.tar.gz"
+    export_link.symlink_to(sentinel)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        entry = vault.quarantine_file(str(source), malware_type="test")
+        assert entry is not None
+        assert vault.export_evidence(entry.entry_id, str(export_link)) is False
+
+    assert sentinel.read_bytes() == b"preserve existing evidence"
+    assert export_link.is_symlink()
+
+
+def test_evidence_export_uses_exclusive_private_file_creation(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "export-source.bin"
+    payload = b"verified evidence payload"
+    source.write_bytes(payload)
+    export_path = tmp_path / "evidence.tar.gz"
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        entry = vault.quarantine_file(str(source), malware_type="test")
+        assert entry is not None
+        assert vault.export_evidence(entry.entry_id, str(export_path)) is True
+        assert vault.export_evidence(entry.entry_id, str(export_path)) is False
+
+    assert stat.S_IMODE(export_path.stat().st_mode) == 0o600
+    with tarfile.open(export_path, "r:gz") as archive:
+        sample = archive.extractfile(f"{entry.entry_id}/sample")
+        assert sample is not None
+        assert sample.read() == payload
+
+
 def test_quarantine_read_paths_reject_symlink_swap_after_manifest_validation(tmp_path):
     key = Fernet.generate_key().decode("ascii")
     source = tmp_path / "descriptor-source.bin"
