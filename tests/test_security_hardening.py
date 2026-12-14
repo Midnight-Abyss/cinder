@@ -349,3 +349,53 @@ def test_quarantine_encryption_error_does_not_log_raw_exception_details(tmp_path
     assert "OSError" in output
     assert "secret-path-detail" not in output
     assert str(source) not in output
+
+
+
+def test_manifest_paths_cannot_escape_quarantine_vault(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    outside = tmp_path / "operator-data.txt"
+    outside.write_bytes(b"must not be deleted or exported")
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        vault.manifest = [{
+            "entry_id": "tampered-entry",
+            "original_path": str(tmp_path / "restored.txt"),
+            "quarantined_path": str(outside),
+            "file_hash": hashlib.sha256(outside.read_bytes()).hexdigest(),
+            "timestamp": "2026-12-14T00:00:00",
+            "malware_type": "test",
+            "ai_score": 0.0,
+            "status": "quarantined",
+            "metadata": {},
+        }]
+        assert vault.delete_file("tampered-entry", permanent=True) is False
+        assert vault.restore_file("tampered-entry") is False
+        assert vault.verify_integrity("tampered-entry") is False
+        assert vault.export_evidence("tampered-entry", str(tmp_path / "evidence.tar.gz")) is False
+    assert outside.read_bytes() == b"must not be deleted or exported"
+
+
+def test_manifest_symlink_object_is_rejected_for_destructive_operations(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    outside = tmp_path / "external-sample.bin"
+    outside.write_bytes(b"external sample")
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        link = Path(vault.files_path) / "linked.enc"
+        link.symlink_to(outside)
+        vault.manifest = [{
+            "entry_id": "symlink-entry",
+            "original_path": str(tmp_path / "restored.bin"),
+            "quarantined_path": str(link),
+            "file_hash": hashlib.sha256(outside.read_bytes()).hexdigest(),
+            "timestamp": "2026-12-14T00:00:00",
+            "malware_type": "test",
+            "ai_score": 0.0,
+            "status": "quarantined",
+            "metadata": {},
+        }]
+        assert vault.delete_file("symlink-entry", permanent=True) is False
+        assert vault.verify_integrity("symlink-entry") is False
+    assert outside.read_bytes() == b"external sample"
+    assert link.is_symlink()
