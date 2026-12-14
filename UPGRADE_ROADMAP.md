@@ -140,3 +140,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Restore, integrity verification and evidence export now consume the opened object rather than reopening a validated pathname. Evidence export also verifies the decrypted payload against the manifest hash before packaging it.
 - Added a regression that replaces a manifest-backed object with a symlink after path validation and confirms the read-side operation fails without touching the external target.
 - Residual destructive-operation gate: pathname-based unlink in permanent deletion is not yet an atomic unlink-by-inode operation. Cross-process directory mutation and full scanner-to-quarantine identity binding remain release gates; this change does not claim to eliminate every filesystem TOCTOU race.
+
+
+## Implementation update — 2026-12-14 (evidence export path safety)
+
+- Evidence archives are now created with exclusive, no-follow file creation and restrictive owner-only permissions.
+- Existing files and symlinks are rejected rather than truncated or followed. Failed partial exports are cleaned up only when the path still identifies the inode created by this operation.
+- The archive is flushed and fsynced before success is returned; export tests verify symlink-target preservation, permissions, archive payload integrity and no-overwrite behavior.
+- This hardens the export destination boundary. It does not claim to eliminate same-UID concurrent mutation of a user-controlled parent directory.
