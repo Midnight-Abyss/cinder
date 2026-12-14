@@ -40,6 +40,7 @@ class ScanStats:
     scanned_files: int = 0
     malicious: int = 0
     suspicious: int = 0
+    inconclusive: int = 0
     clean: int = 0
     errors: int = 0
     start_time: float = 0.0
@@ -425,6 +426,12 @@ class RecursiveScanner:
             self.stats.malicious += 1
         elif result.ai_classification == "SUSPICIOUS":
             self.stats.suspicious += 1
+        elif result.ai_classification == "INCONCLUSIVE":
+            self.stats.inconclusive += 1
+        elif result.ai_classification == "CLEAN":
+            self.stats.clean += 1
+        elif result.ai_classification == "UNKNOWN":
+            self.stats.errors += 1
         else:
             self.stats.clean += 1
     
