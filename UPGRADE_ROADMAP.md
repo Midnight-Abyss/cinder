@@ -107,3 +107,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Custom glob exclusions remain supported.
 - Added regression coverage for absolute-prefix siblings, exact directory components and custom patterns.
 - Validation: Cinder CI passed on commit `c26085f9`.
+
+
+## Implementation update — 2026-12-14 (AI diagnostic redaction)
+
+- AI inference failures now expose only the exception class and an explicit `unavailable` status; raw exception messages are not serialized into analysis results because they can disclose host paths or sample metadata.
+- Added a regression test asserting both exception text and the analyzed source path are absent from the returned result.
+- This is diagnostic-data minimization only. AI-unavailable verdict semantics and the remaining scanner snapshot/TOCTOU boundary remain separate release gates.
+- Validation: CI run pending for commit `dc0f0d8b0a67d7148770d1c87d8b2c0be9c68293`.
