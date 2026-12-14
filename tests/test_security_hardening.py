@@ -512,3 +512,15 @@ def test_quarantine_vault_rejects_symlinked_private_directory(tmp_path):
         with pytest.raises(RuntimeError, match="real directories"):
             QuarantineVault(vault_path=str(vault_root))
     assert list(outside.iterdir()) == []
+
+
+def test_quarantine_refuses_permissive_existing_vault_without_chmod(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    vault_root = tmp_path / "permissive-vault"
+    vault_root.mkdir(mode=0o755)
+    vault_root.chmod(0o755)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        with pytest.raises(RuntimeError, match="already have private 0700"):
+            QuarantineVault(vault_path=str(vault_root))
+    assert stat.S_IMODE(vault_root.stat().st_mode) == 0o755
