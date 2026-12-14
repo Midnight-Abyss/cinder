@@ -132,3 +132,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Evidence export also validates the entry identifier before constructing metadata/archive paths.
 - Added regression tests for a tampered manifest pointing outside the vault and for a symlink to an external file. Cinder CI passed on commit `102a9957db2ed49377d3eeafd1d147e5dcf2128e` (run 49346271786).
 - This closes manifest path traversal and symlink-target cases covered by the tests, but does not prove race-free path use: a replacement can still occur between validation and a later pathname operation. Descriptor-anchored no-follow file operations and end-to-end scanner-to-quarantine identity binding remain release gates.
+
+
+## Implementation update — 2026-12-14 (descriptor-bound quarantine reads)
+
+- Added a directory-relative, no-follow file-open boundary for quarantine objects. The object is validated as a regular file through its opened descriptor, and subsequent reads remain bound to that inode if the pathname is replaced.
+- Restore, integrity verification and evidence export now consume the opened object rather than reopening a validated pathname. Evidence export also verifies the decrypted payload against the manifest hash before packaging it.
+- Added a regression that replaces a manifest-backed object with a symlink after path validation and confirms the read-side operation fails without touching the external target.
+- Residual destructive-operation gate: pathname-based unlink in permanent deletion is not yet an atomic unlink-by-inode operation. Cross-process directory mutation and full scanner-to-quarantine identity binding remain release gates; this change does not claim to eliminate every filesystem TOCTOU race.
