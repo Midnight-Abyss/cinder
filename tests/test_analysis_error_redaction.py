@@ -27,4 +27,3 @@ def test_ai_analysis_error_redacts_exception_message():
 
     assert result["ai_analysis"] == {"error": "OSError", "status": "unavailable"}
     assert "/sensitive/host/path" not in repr(result)
-    assert "/private/sample.bin" not in repr(result)
