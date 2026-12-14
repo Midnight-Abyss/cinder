@@ -124,3 +124,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Directory scan callbacks now preserve the analysis verdict, and scanner statistics track inconclusive results separately rather than counting them as clean.
 - Explicit signature-only mode (`use_ai=False`) retains its existing signature-based semantics.
 - Regression tests cover unavailable inference, independent hash evidence, and signature-only mode. This is verdict-integrity hardening, not a claim of model accuracy or full sample-isolation completion.
+
+
+## Implementation update — 2026-12-14 (manifest-backed quarantine path validation)
+
+- Added a shared manifest-path validator for quarantine objects. Restore, permanent deletion, integrity verification and evidence export now require a regular file directly inside the vault files directory; symlinks and paths outside the vault are rejected.
+- Evidence export also validates the entry identifier before constructing metadata/archive paths.
+- Added regression tests for a tampered manifest pointing outside the vault and for a symlink to an external file. Cinder CI passed on commit `102a9957db2ed49377d3eeafd1d147e5dcf2128e` (run 49346271786).
+- This closes manifest path traversal and symlink-target cases covered by the tests, but does not prove race-free path use: a replacement can still occur between validation and a later pathname operation. Descriptor-anchored no-follow file operations and end-to-end scanner-to-quarantine identity binding remain release gates.
