@@ -105,8 +105,10 @@ def test_quarantine_refuses_bytes_that_differ_from_analyzed_snapshot(tmp_path):
 def test_quarantine_manifest_corruption_fails_closed(tmp_path):
     key = Fernet.generate_key().decode("ascii")
     vault_path = tmp_path / "vault"
+    vault_path.mkdir(mode=0o700)
+    vault_path.chmod(0o700)
     metadata = vault_path / "metadata"
-    metadata.mkdir(parents=True)
+    metadata.mkdir(mode=0o700)
     (metadata / "manifest.json").write_text('{"truncated":', encoding="utf-8")
 
     with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
@@ -167,8 +169,10 @@ def test_startup_recovery_report_discovers_orphaned_staging_without_mutation(tmp
     orphan = tmp_path / ".quarantine-stage-startup"
     orphan.write_bytes(b"preserve at startup")
     vault_root = tmp_path / "vault"
+    vault_root.mkdir(mode=0o700)
+    vault_root.chmod(0o700)
     metadata = vault_root / "metadata"
-    metadata.mkdir(parents=True)
+    metadata.mkdir(mode=0o700)
     manifest = [{
         "entry_id": "startup-fixture",
         "original_path": str(source),
