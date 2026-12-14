@@ -466,3 +466,33 @@ def test_quarantine_read_paths_reject_symlink_swap_after_manifest_validation(tmp
             assert vault.verify_integrity(entry.entry_id) is False
 
     assert outside.read_bytes() == b"external object must remain untouched"
+
+
+def test_permanent_quarantine_delete_is_descriptor_anchored_and_rejects_symlink(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "delete-sample.bin"
+    source.write_bytes(b"forensic fixture - never execute")
+    sentinel = tmp_path / "external-sentinel"
+    sentinel.write_bytes(b"preserve external data")
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        entry = vault.quarantine_file(
+            str(source),
+            expected_sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+        )
+        assert entry is not None
+        encrypted = Path(entry.quarantined_path)
+
+        encrypted.unlink()
+        encrypted.symlink_to(sentinel)
+        assert vault.delete_file(entry.entry_id, permanent=True) is False
+        assert sentinel.read_bytes() == b"preserve external data"
+        assert encrypted.is_symlink()
+
+        encrypted.unlink()
+        # Recreate a valid manifest-backed object through the vault writer.
+        assert vault._encrypt_file(str(source), str(encrypted)) is True
+        assert vault.delete_file(entry.entry_id, permanent=True) is True
+        assert not encrypted.exists()
+        assert vault._get_entry(entry.entry_id)["status"] == "deleted"
