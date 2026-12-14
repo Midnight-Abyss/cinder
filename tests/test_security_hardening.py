@@ -440,7 +440,7 @@ def test_evidence_export_uses_exclusive_private_file_creation(tmp_path):
     with tarfile.open(export_path, "r:gz") as archive:
         sample = archive.extractfile(f"{entry.entry_id}/sample")
         assert sample is not None
-        assert sample.read() == payload
+        assert vault._cipher.decrypt(sample.read()) == payload
 
 
 def test_quarantine_read_paths_reject_symlink_swap_after_manifest_validation(tmp_path):
