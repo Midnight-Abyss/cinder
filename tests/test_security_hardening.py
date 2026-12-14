@@ -399,3 +399,28 @@ def test_manifest_symlink_object_is_rejected_for_destructive_operations(tmp_path
         assert vault.verify_integrity("symlink-entry") is False
     assert outside.read_bytes() == b"external sample"
     assert link.is_symlink()
+
+
+def test_quarantine_read_paths_reject_symlink_swap_after_manifest_validation(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "descriptor-source.bin"
+    outside = tmp_path / "external-object.bin"
+    source.write_bytes(b"original quarantine fixture")
+    outside.write_bytes(b"external object must remain untouched")
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        entry = vault.quarantine_file(str(source), malware_type="test")
+        assert entry is not None
+        original_validator = vault._validated_quarantine_path
+
+        def replace_with_symlink(entry_data):
+            path = original_validator(entry_data)
+            Path(path).unlink()
+            Path(path).symlink_to(outside)
+            return path
+
+        with patch.object(vault, "_validated_quarantine_path", side_effect=replace_with_symlink):
+            assert vault.verify_integrity(entry.entry_id) is False
+
+    assert outside.read_bytes() == b"external object must remain untouched"
