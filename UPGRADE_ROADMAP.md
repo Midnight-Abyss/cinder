@@ -178,3 +178,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Manifest reads reject symlinked manifest files and are opened relative to the pinned directory descriptor. Manifest writes create an exclusive 0600 temporary file, atomically replace the manifest relative to that same descriptor, and fsync the pinned directory.
 - Added a regression that renames the metadata directory and replaces its original pathname with a symlink; the manifest write remains anchored to the originally opened directory and does not write into the attacker-controlled target.
 - Windows retains the pathname-based fallback; this change does not claim Windows handle-relative equivalence or eliminate all same-UID mutation risks elsewhere in the vault. Source-file scanner-to-quarantine identity binding remains a separate release gate.
+
+
+## Implementation update — 2026-12-15 (quarantine descriptor lifecycle)
+
+- Added an explicit, idempotent `close()` method and context-manager support for the POSIX pinned metadata-directory descriptor.
+- Registered a weak-reference finalizer so abandoned vault instances release the descriptor when collected; explicit context management remains preferred for deterministic cleanup.
+- Added a regression that verifies the descriptor is usable inside the context, closed on exit, and remains closed after a repeated `close()` call.
+- This addresses descriptor lifetime only. It does not change the Windows pathname fallback or claim that every vault directory operation is descriptor-relative.
