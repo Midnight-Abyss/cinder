@@ -193,17 +193,30 @@ class QuarantineVault:
         )
         if supports_directory_fds:
             directory_flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
-            for directory_path, attribute in (
-                (self.metadata_path, "_metadata_dir_fd"),
-                (self.files_path, "_files_dir_fd"),
-            ):
-                descriptor = os.open(directory_path, directory_flags)
-                opened = os.fstat(descriptor)
-                current = os.lstat(directory_path)
-                if not stat.S_ISDIR(opened.st_mode) or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
-                    os.close(descriptor)
-                    raise RuntimeError("Quarantine directory changed during initialization")
-                setattr(self, attribute, descriptor)
+            opened_descriptors = []
+            try:
+                for directory_path, attribute in (
+                    (self.metadata_path, "_metadata_dir_fd"),
+                    (self.files_path, "_files_dir_fd"),
+                ):
+                    descriptor = os.open(directory_path, directory_flags)
+                    opened_descriptors.append(descriptor)
+                    opened = os.fstat(descriptor)
+                    current = os.lstat(directory_path)
+                    if not stat.S_ISDIR(opened.st_mode) or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+                        raise RuntimeError("Quarantine directory changed during initialization")
+                    setattr(self, attribute, descriptor)
+            except BaseException:
+                # Construction has not registered finalizers yet. Release every
+                # descriptor acquired so far before propagating initialization failure.
+                for descriptor in opened_descriptors:
+                    try:
+                        os.close(descriptor)
+                    except OSError:
+                        pass
+                self._metadata_dir_fd = None
+                self._files_dir_fd = None
+                raise
         if self._metadata_dir_fd is not None:
             self._metadata_dir_finalizer = weakref.finalize(self, os.close, self._metadata_dir_fd)
         if self._files_dir_fd is not None:
