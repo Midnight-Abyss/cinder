@@ -831,3 +831,17 @@ def test_quarantine_without_directory_relative_support_fails_closed(tmp_path):
             assert not (tmp_path / "restored.bin").exists()
         finally:
             vault.close()
+
+
+def test_quarantine_manifest_excessive_json_nesting_fails_closed(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    vault_path = tmp_path / "vault"
+    metadata = vault_path / "metadata"
+    metadata.mkdir(parents=True, mode=0o700)
+    (metadata / "manifest.json").write_text(
+        "[" * 2000 + "0" + "]" * 2000, encoding="utf-8"
+    )
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        with pytest.raises(RuntimeError, match="refusing to initialize an empty vault"):
+            QuarantineVault(vault_path=str(vault_path))
