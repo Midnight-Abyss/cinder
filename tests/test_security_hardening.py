@@ -800,3 +800,34 @@ def test_restore_hash_mismatch_does_not_create_destination(tmp_path):
         {}, str(destination), expected_sha256=hashlib.sha256(b"different").hexdigest()
     ) is False
     assert not destination.exists()
+
+
+def test_quarantine_without_directory_relative_support_fails_closed(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "unsupported-platform-sample.bin"
+    payload = b"preserve encrypted sample"
+    source.write_bytes(payload)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        try:
+            entry = vault.quarantine_file(
+                str(source),
+                expected_sha256=hashlib.sha256(payload).hexdigest(),
+            )
+            assert entry is not None
+            encrypted = Path(entry.quarantined_path)
+            original_ciphertext = encrypted.read_bytes()
+
+            # Simulate a platform without dir_fd/O_NOFOLLOW-equivalent support.
+            vault._files_dir_fd = None
+
+            assert vault.verify_integrity(entry.entry_id) is False
+            assert vault.restore_file(
+                entry.entry_id, str(tmp_path / "restored.bin")
+            ) is False
+            assert vault.delete_file(entry.entry_id, permanent=True) is False
+            assert encrypted.read_bytes() == original_ciphertext
+            assert not (tmp_path / "restored.bin").exists()
+        finally:
+            vault.close()
