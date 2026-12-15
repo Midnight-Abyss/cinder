@@ -658,3 +658,18 @@ def test_quarantine_refuses_permissive_existing_vault_without_chmod(tmp_path):
         with pytest.raises(RuntimeError, match="already have private 0700"):
             QuarantineVault(vault_path=str(vault_root))
     assert stat.S_IMODE(vault_root.stat().st_mode) == 0o755
+
+
+def test_vault_size_accounting_does_not_follow_symlinked_files(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    external = tmp_path / "external-large-object.bin"
+    external.write_bytes(b"x" * 4096)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        regular = Path(vault.files_path) / "regular.enc"
+        regular.write_bytes(b"vault-data")
+        link = Path(vault.files_path) / "external-link.enc"
+        link.symlink_to(external)
+
+        assert vault._get_vault_size() == len(b"vault-data")
