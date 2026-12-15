@@ -184,17 +184,30 @@ class QuarantineVault:
         self._metadata_dir_fd = None
         self._metadata_dir_finalizer = None
         self._metadata_dir_closed = False
-        if os.name != "nt" and hasattr(os, "supports_dir_fd") and os.open in os.supports_dir_fd:
-            directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-            self._metadata_dir_fd = os.open(self.metadata_path, directory_flags)
-            opened = os.fstat(self._metadata_dir_fd)
-            current = os.lstat(self.metadata_path)
-            if not stat.S_ISDIR(opened.st_mode) or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
-                os.close(self._metadata_dir_fd)
-                self._metadata_dir_fd = None
-                raise RuntimeError("Quarantine metadata directory changed during initialization")
+        self._files_dir_fd = None
+        self._files_dir_finalizer = None
+        self._files_dir_closed = False
+        supports_directory_fds = (
+            os.name != "nt" and hasattr(os, "supports_dir_fd")
+            and os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")
+        )
+        if supports_directory_fds:
+            directory_flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+            for directory_path, attribute in (
+                (self.metadata_path, "_metadata_dir_fd"),
+                (self.files_path, "_files_dir_fd"),
+            ):
+                descriptor = os.open(directory_path, directory_flags)
+                opened = os.fstat(descriptor)
+                current = os.lstat(directory_path)
+                if not stat.S_ISDIR(opened.st_mode) or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+                    os.close(descriptor)
+                    raise RuntimeError("Quarantine directory changed during initialization")
+                setattr(self, attribute, descriptor)
         if self._metadata_dir_fd is not None:
             self._metadata_dir_finalizer = weakref.finalize(self, os.close, self._metadata_dir_fd)
+        if self._files_dir_fd is not None:
+            self._files_dir_finalizer = weakref.finalize(self, os.close, self._files_dir_fd)
         self.manifest = self._load_manifest()
         
         # Initialize encryption cipher
@@ -204,13 +217,26 @@ class QuarantineVault:
         self.startup_recovery_report = self.recovery_report()
 
     def close(self) -> None:
-        """Release the pinned metadata directory descriptor, if one is open."""
-        finalizer = self._metadata_dir_finalizer
-        if finalizer is not None and finalizer.alive:
-            finalizer()
-        self._metadata_dir_finalizer = None
+        """Release pinned vault directory descriptors."""
+        for attribute in ("_files_dir_finalizer", "_metadata_dir_finalizer"):
+            finalizer = getattr(self, attribute, None)
+            if finalizer is not None and finalizer.alive:
+                finalizer()
+            setattr(self, attribute, None)
+        self._files_dir_fd = None
         self._metadata_dir_fd = None
+        self._files_dir_closed = True
         self._metadata_dir_closed = True
+
+    def _assert_files_directory_current(self) -> None:
+        """Fail closed if the pathname no longer identifies the pinned directory."""
+        if self._files_dir_closed:
+            raise RuntimeError("Quarantine vault is closed")
+        if self._files_dir_fd is not None:
+            opened = os.fstat(self._files_dir_fd)
+            current = os.lstat(self.files_path)
+            if not stat.S_ISDIR(current.st_mode) or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+                raise RuntimeError("Quarantine files directory was replaced or moved")
 
     def __enter__(self):
         return self
@@ -362,7 +388,13 @@ class QuarantineVault:
             # vault path. Track the created inode so failure cleanup cannot unlink
             # a replacement installed by another process.
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-            descriptor = os.open(destination, flags, 0o600)
+            destination_parent = os.path.dirname(os.path.abspath(destination))
+            destination_name = os.path.basename(destination)
+            if self._files_dir_fd is not None and destination_parent == self.files_path:
+                self._assert_files_directory_current()
+                descriptor = os.open(destination_name, flags, 0o600, dir_fd=self._files_dir_fd)
+            else:
+                descriptor = os.open(destination, flags, 0o600)
             created_stat = os.fstat(descriptor)
             created_identity = (created_stat.st_dev, created_stat.st_ino)
             with os.fdopen(descriptor, "wb") as encrypted_file:
@@ -569,7 +601,7 @@ class QuarantineVault:
                     print(f"Recovery required: changed staged source retained at {staging_path}")
                 raise RuntimeError("Staged source changed during encryption; source was preserved")
 
-            with open(quarantined_path, "rb") as encrypted_file:
+            with self._open_quarantine_object({"quarantined_path": quarantined_path}) as (encrypted_file, _):
                 encrypted_payload = encrypted_file.read()
             restored_payload = self._cipher.decrypt(encrypted_payload)
             if not hmac.compare_digest(hashlib.sha256(restored_payload).hexdigest(), staged_hash):
@@ -865,19 +897,17 @@ class QuarantineVault:
         raw_path = entry_data.get("quarantined_path")
         if not isinstance(raw_path, str) or not raw_path:
             raise ValueError("Quarantine manifest entry has no valid object path")
-        vault_root = os.path.realpath(self.files_path)
         candidate = os.path.abspath(raw_path)
-        if os.path.dirname(candidate) != vault_root:
+        if os.path.dirname(candidate) != self.files_path:
             raise ValueError("Quarantine object is outside the vault files directory")
+        name = os.path.basename(candidate)
         try:
-            metadata = os.lstat(candidate)
-        except OSError as exc:
+            self._assert_files_directory_current()
+            metadata = os.stat(name, dir_fd=self._files_dir_fd, follow_symlinks=False) if self._files_dir_fd is not None else os.lstat(candidate)
+        except (OSError, RuntimeError) as exc:
             raise ValueError("Quarantine object is unavailable") from exc
         if not stat.S_ISREG(metadata.st_mode):
             raise ValueError("Quarantine object must be a regular file")
-        resolved = os.path.realpath(candidate)
-        if os.path.dirname(resolved) != vault_root:
-            raise ValueError("Quarantine object resolves outside the vault files directory")
         return candidate
 
     @contextmanager
@@ -895,13 +925,10 @@ class QuarantineVault:
         object_fd = None
         try:
             nofollow = getattr(os, "O_NOFOLLOW", 0)
-            if os.open in getattr(os, "supports_dir_fd", set()) and hasattr(os, "O_DIRECTORY"):
-                directory_fd = os.open(
-                    self.files_path,
-                    os.O_RDONLY | os.O_DIRECTORY | nofollow,
-                )
-                object_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=directory_fd)
-                current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            if self._files_dir_fd is not None:
+                self._assert_files_directory_current()
+                object_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=self._files_dir_fd)
+                current = os.stat(name, dir_fd=self._files_dir_fd, follow_symlinks=False)
             else:
                 object_fd = os.open(path, os.O_RDONLY | nofollow)
                 current = os.stat(path, follow_symlinks=False)
@@ -988,39 +1015,34 @@ class QuarantineVault:
             return False
     
     def _unlink_quarantine_object(self, entry_data: Dict) -> None:
-        """Unlink the exact validated vault object through a pinned directory FD.
-
-        The parent directory is opened without following its final symlink.
-        The object is opened without following symlinks and its inode is compared
-        with a no-follow directory-relative stat before unlinking. This narrows
-        pathname races; a process with write access to the vault directory under
-        the same UID can still race the final stat/unlink pair.
-        """
+        """Unlink a validated vault object relative to the pinned files directory."""
         path = self._validated_quarantine_path(entry_data)
         name = os.path.basename(path)
-        if os.open not in getattr(os, "supports_dir_fd", set()) or not hasattr(os, "O_DIRECTORY"):
-            raise RuntimeError("Descriptor-relative quarantine deletion is unavailable on this platform")
-
         nofollow = getattr(os, "O_NOFOLLOW", 0)
-        directory_fd = os.open(
-            self.files_path,
-            os.O_RDONLY | os.O_DIRECTORY | nofollow,
-        )
+        self._assert_files_directory_current()
+        directory_fd = self._files_dir_fd
         object_fd = None
         try:
-            object_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=directory_fd)
-            opened = os.fstat(object_fd)
-            current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            if directory_fd is not None:
+                object_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=directory_fd)
+                opened = os.fstat(object_fd)
+                current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            else:
+                object_fd = os.open(path, os.O_RDONLY | nofollow)
+                opened = os.fstat(object_fd)
+                current = os.stat(path, follow_symlinks=False)
             if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(current.st_mode):
                 raise ValueError("Quarantine object must be a regular file")
             if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
                 raise ValueError("Quarantine object changed while deletion was being prepared")
-            os.unlink(name, dir_fd=directory_fd)
-            os.fsync(directory_fd)
+            if directory_fd is not None:
+                os.unlink(name, dir_fd=directory_fd)
+                os.fsync(directory_fd)
+            else:
+                os.unlink(path)
         finally:
             if object_fd is not None:
                 os.close(object_fd)
-            os.close(directory_fd)
 
     def delete_file(self, entry_id: str, permanent: bool = False) -> bool:
         """
@@ -1073,15 +1095,23 @@ class QuarantineVault:
     def _get_vault_size(self) -> int:
         """Get current vault size in bytes."""
         total = 0
-        for dirpath, _, filenames in os.walk(self.files_path):
-            for f in filenames:
-                fp = os.path.join(dirpath, f)
+        self._assert_files_directory_current()
+        if self._files_dir_fd is not None:
+            for name in os.listdir(self._files_dir_fd):
                 try:
-                    metadata = os.stat(fp, follow_symlinks=False)
+                    metadata = os.stat(name, dir_fd=self._files_dir_fd, follow_symlinks=False)
                     if stat.S_ISREG(metadata.st_mode):
                         total += metadata.st_size
                 except OSError:
-                    pass
+                    continue
+            return total
+        for name in os.listdir(self.files_path):
+            try:
+                metadata = os.stat(os.path.join(self.files_path, name), follow_symlinks=False)
+                if stat.S_ISREG(metadata.st_mode):
+                    total += metadata.st_size
+            except OSError:
+                continue
         return total
     
     def _log_action(self, action: str, entry: Dict):
