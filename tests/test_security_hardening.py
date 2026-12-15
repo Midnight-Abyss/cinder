@@ -188,6 +188,26 @@ def test_quarantine_manifest_write_refuses_excess_entry_count(tmp_path, monkeypa
             vault._save_manifest()
 
 
+def test_quarantine_manifest_limit_counts_utf8_bytes_before_decode(tmp_path, monkeypatch):
+    import isolation.quarantine as quarantine_module
+
+    key = Fernet.generate_key().decode("ascii")
+    vault_path = tmp_path / "vault"
+    vault_path.mkdir(mode=0o700)
+    vault_path.chmod(0o700)
+    metadata = vault_path / "metadata"
+    metadata.mkdir(mode=0o700)
+    manifest = metadata / "manifest.json"
+    encoded = '"ééééé"'.encode("utf-8")
+    assert len(encoded) > len(encoded.decode("utf-8"))
+    manifest.write_bytes(encoded)
+    monkeypatch.setattr(quarantine_module, "MAX_MANIFEST_BYTES", 8)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        with pytest.raises(RuntimeError, match="4 MiB limit"):
+            QuarantineVault(vault_path=str(vault_path))
+
+
 def test_quarantine_manifest_corruption_fails_closed(tmp_path):
     key = Fernet.generate_key().decode("ascii")
     vault_path = tmp_path / "vault"
