@@ -326,3 +326,10 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - The bounded quarantine manifest reader now normalizes JSON parser recursion exhaustion into the same fail-closed initialization error used for malformed or unreadable manifests.
 - Added a deeply nested, size-bounded manifest regression. This prevents a crafted manifest from escaping the vault's controlled error boundary as an uncaught `RecursionError`.
 - The 4 MiB byte limit and 10,000-entry limit remain in force; this change does not add a separate semantic nesting-depth limit for valid JSON structures.
+
+
+## Security update — 2026-12-15 (quarantine manifest special-file handling)
+
+- Manifest loading now opens with nonblocking semantics where available and validates the opened descriptor as a regular file before reading.
+- This prevents a FIFO substituted for `manifest.json` from blocking vault initialization before the parser's size and structure limits can run.
+- Added a POSIX FIFO regression test. Symlink rejection, pinned-directory handling, and bounded manifest parsing remain in place.
