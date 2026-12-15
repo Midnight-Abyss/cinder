@@ -847,3 +847,20 @@ def test_quarantine_manifest_excessive_json_nesting_fails_closed(tmp_path):
     with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
         with pytest.raises(RuntimeError, match="refusing to initialize an empty vault"):
             QuarantineVault(vault_path=str(vault_path))
+
+
+
+def test_quarantine_manifest_fifo_is_rejected_without_blocking(tmp_path):
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("FIFO creation is unavailable on this platform")
+    key = Fernet.generate_key().decode("ascii")
+    vault_path = tmp_path / "vault"
+    metadata = vault_path / "metadata"
+    metadata.mkdir(parents=True, mode=0o700)
+    vault_path.chmod(0o700)
+    metadata.chmod(0o700)
+    os.mkfifo(metadata / "manifest.json")
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        with pytest.raises(RuntimeError, match="refusing to initialize an empty vault"):
+            QuarantineVault(vault_path=str(vault_path))
