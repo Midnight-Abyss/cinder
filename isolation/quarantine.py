@@ -236,19 +236,19 @@ class QuarantineVault:
             if self._metadata_dir_fd is not None:
                 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                 descriptor = os.open("manifest.json", flags, dir_fd=self._metadata_dir_fd)
-                with os.fdopen(descriptor, "r", encoding="utf-8") as manifest_file:
+                with os.fdopen(descriptor, "rb") as manifest_file:
                     raw_manifest = manifest_file.read(MAX_MANIFEST_BYTES + 1)
                     if len(raw_manifest) > MAX_MANIFEST_BYTES:
                         raise RuntimeError("Quarantine manifest exceeds the 4 MiB limit")
-                    manifest = json.loads(raw_manifest)
+                    manifest = json.loads(raw_manifest.decode("utf-8"))
             else:
                 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                 descriptor = os.open(self.manifest_file, flags)
-                with os.fdopen(descriptor, "r", encoding="utf-8") as manifest_file:
+                with os.fdopen(descriptor, "rb") as manifest_file:
                     raw_manifest = manifest_file.read(MAX_MANIFEST_BYTES + 1)
                     if len(raw_manifest) > MAX_MANIFEST_BYTES:
                         raise RuntimeError("Quarantine manifest exceeds the 4 MiB limit")
-                    manifest = json.loads(raw_manifest)
+                    manifest = json.loads(raw_manifest.decode("utf-8"))
         except FileNotFoundError:
             return []
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
