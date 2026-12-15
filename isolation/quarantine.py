@@ -1219,18 +1219,43 @@ class QuarantineVault:
     
     @_synchronized_vault_operation
     def _log_action(self, action: str, entry: Dict):
-        """Log quarantine action."""
+        """Append one bounded, no-follow, durable audit record."""
+        if not isinstance(action, str) or not action or len(action) > 64:
+            raise ValueError("Invalid quarantine audit action")
+        entry_id = entry.get("entry_id")
+        original_path = entry.get("original_path")
+        file_hash = entry.get("file_hash")
+        if (
+            not isinstance(entry_id, str) or len(entry_id) > 128
+            or not isinstance(original_path, str) or len(original_path) > 4096
+            or not isinstance(file_hash, str) or re.fullmatch(r"[0-9a-f]{64}", file_hash) is None
+        ):
+            raise ValueError("Invalid quarantine audit fields")
         log_entry = {
-            'timestamp': datetime.now().isoformat(),
-            'action': action,
-            'entry_id': entry['entry_id'],
-            'original_path': entry['original_path'],
-            'file_hash': entry['file_hash']
+            "timestamp": datetime.now().isoformat(),
+            "action": action,
+            "entry_id": entry_id,
+            "original_path": original_path,
+            "file_hash": file_hash,
         }
-        
-        log_file = os.path.join(self.logs_path, f"quarantine_{datetime.now().strftime('%Y%m%d')}.log")
-        with open(log_file, 'a') as f:
-            f.write(json.dumps(log_entry) + "\n")
+        payload = (json.dumps(log_entry, ensure_ascii=True, separators=(",", ":")) + "\\n").encode("utf-8")
+        if len(payload) > 8192:
+            raise ValueError("Quarantine audit record exceeds the 8 KiB limit")
+        log_file = os.path.join(
+            self.logs_path, f"quarantine_{datetime.now().strftime('%Y%m%d')}.log"
+        )
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(log_file, flags, 0o600)
+        try:
+            metadata = os.fstat(descriptor)
+            if not stat.S_ISREG(metadata.st_mode):
+                raise RuntimeError("Quarantine audit log must be a regular file")
+            if os.name != "nt" and stat.S_IMODE(metadata.st_mode) & 0o077:
+                os.fchmod(descriptor, 0o600)
+            os.write(descriptor, payload)
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
     
     def list_quarantined(self) -> List[Dict]:
         """List all quarantined files."""
