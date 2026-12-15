@@ -838,6 +838,8 @@ def test_quarantine_manifest_excessive_json_nesting_fails_closed(tmp_path):
     vault_path = tmp_path / "vault"
     metadata = vault_path / "metadata"
     metadata.mkdir(parents=True, mode=0o700)
+    vault_path.chmod(0o700)
+    metadata.chmod(0o700)
     (metadata / "manifest.json").write_text(
         "[" * 2000 + "0" + "]" * 2000, encoding="utf-8"
     )
