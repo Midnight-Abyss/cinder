@@ -891,3 +891,48 @@ def test_concurrent_quarantine_operations_preserve_manifest_entries(tmp_path):
             assert all(Path(entry["quarantined_path"]).is_file() for entry in persisted)
         finally:
             vault.close()
+
+
+def test_quarantine_audit_log_is_private_append_only_and_newline_delimited(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        try:
+            entry = {
+                "entry_id": "audit-fixture-001",
+                "original_path": str(tmp_path / "sample.bin"),
+                "file_hash": hashlib.sha256(b"fixture").hexdigest(),
+            }
+            vault._log_action("LAB_VALIDATION", entry)
+            vault._log_action("LAB_VALIDATION_2", entry)
+            log_file = next(Path(vault.logs_path).glob("quarantine_*.log"))
+            payload = log_file.read_bytes()
+            assert payload.count(b"\n") == 2
+            assert payload.endswith(b"\n")
+            if os.name != "nt":
+                assert stat.S_IMODE(log_file.stat().st_mode) == 0o600
+        finally:
+            vault.close()
+
+
+def test_quarantine_audit_log_rejects_symlink_without_touching_target(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        try:
+            target = tmp_path / "attacker-controlled.log"
+            target.write_text("untouched", encoding="utf-8")
+            log_file = Path(vault.logs_path) / (
+                f"quarantine_{__import__('datetime').datetime.now().strftime('%Y%m%d')}.log"
+            )
+            log_file.symlink_to(target)
+            entry = {
+                "entry_id": "audit-fixture-002",
+                "original_path": str(tmp_path / "sample.bin"),
+                "file_hash": hashlib.sha256(b"fixture").hexdigest(),
+            }
+            with pytest.raises(OSError):
+                vault._log_action("LAB_VALIDATION", entry)
+            assert target.read_text(encoding="utf-8") == "untouched"
+        finally:
+            vault.close()
