@@ -186,3 +186,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Registered a weak-reference finalizer so abandoned vault instances release the descriptor when collected; explicit context management remains preferred for deterministic cleanup.
 - Added a regression that verifies the descriptor is usable inside the context, closed on exit, and remains closed after a repeated `close()` call. Writes through a closed vault now fail closed instead of silently falling back to pathname-based manifest updates.
 - This addresses descriptor lifetime only. It does not change the Windows pathname fallback or claim that every vault directory operation is descriptor-relative.
+
+
+## Implementation update — 2026-12-15 (bounded quarantine manifest parsing)
+
+- Quarantine manifest reads now stop at 4 MiB + 1 byte and reject oversized input before JSON parsing.
+- Parsed manifests are limited to 10,000 dictionary entries; malformed or oversized state fails closed rather than silently initializing an empty manifest.
+- Added regressions for both byte-size and entry-count limits.
+- Boundary: this bounds manifest input, not the size or count of quarantined payload files. Vault directory and source-file identity binding remain separate hardening work.
