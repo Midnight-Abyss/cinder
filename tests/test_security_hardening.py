@@ -744,10 +744,12 @@ def test_quarantine_closes_metadata_descriptor_if_files_descriptor_open_fails(tm
         return real_close(descriptor)
 
     with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
-        with patch("isolation.quarantine.os.open", side_effect=fail_files_directory_open):
-            with patch("isolation.quarantine.os.close", side_effect=track_close):
-                with pytest.raises(OSError, match="simulated files descriptor failure"):
-                    QuarantineVault(vault_path=str(tmp_path / "vault"))
+        with patch("isolation.quarantine.os.open", side_effect=fail_files_directory_open) as patched_open:
+            # Preserve the platform capability check while intercepting os.open.
+            with patch("isolation.quarantine.os.supports_dir_fd", set(os.supports_dir_fd) | {patched_open}):
+                with patch("isolation.quarantine.os.close", side_effect=track_close):
+                    with pytest.raises(OSError, match="simulated files descriptor failure"):
+                        QuarantineVault(vault_path=str(tmp_path / "vault"))
 
     assert len(acquired) == 1
     assert acquired[0] in closed
