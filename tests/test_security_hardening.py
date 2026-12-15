@@ -1,4 +1,5 @@
 import os
+from concurrent.futures import ThreadPoolExecutor
 import json
 import hashlib
 import stat
@@ -864,3 +865,29 @@ def test_quarantine_manifest_fifo_is_rejected_without_blocking(tmp_path):
     with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
         with pytest.raises(RuntimeError, match="refusing to initialize an empty vault"):
             QuarantineVault(vault_path=str(vault_path))
+
+
+
+def test_concurrent_quarantine_operations_preserve_manifest_entries(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    sources = []
+    for index in range(6):
+        source = tmp_path / f"concurrent-{index}.bin"
+        source.write_bytes(f"quarantine fixture {index}".encode())
+        sources.append(source)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        try:
+            with ThreadPoolExecutor(max_workers=6) as executor:
+                entries = list(executor.map(lambda path: vault.quarantine_file(str(path)), sources))
+
+            assert all(entry is not None for entry in entries)
+            assert all(not source.exists() for source in sources)
+            persisted = json.loads(Path(vault.manifest_file).read_text(encoding="utf-8"))
+            entry_ids = {entry["entry_id"] for entry in persisted}
+            assert entry_ids == {entry.entry_id for entry in entries}
+            assert len(persisted) == len(sources)
+            assert all(Path(entry["quarantined_path"]).is_file() for entry in persisted)
+        finally:
+            vault.close()
