@@ -14,6 +14,7 @@ import tempfile
 import stat
 import io
 import secrets
+import math
 import weakref
 from contextlib import contextmanager
 from typing import Dict, List, Optional
@@ -34,6 +35,56 @@ MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 MAX_MANIFEST_ENTRIES = 10000
 MAX_QUARANTINE_FILE_BYTES = 256 * 1024 * 1024
 MAX_QUARANTINE_CIPHERTEXT_BYTES = 4 * ((57 + 16 * ((MAX_QUARANTINE_FILE_BYTES // 16) + 1) + 2) // 3)
+MAX_MANIFEST_ENTRY_METADATA_BYTES = 64 * 1024
+
+
+def _validated_metadata(value):
+    """Copy JSON metadata into a bounded, serialization-safe structure."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > 64:
+        raise ValueError("Quarantine metadata must be an object with at most 64 keys")
+
+    budget = [0]
+
+    def normalize(item, depth=0):
+        budget[0] += 1
+        if budget[0] > 512 or depth > 8:
+            raise ValueError("Quarantine metadata exceeds structural limits")
+        if item is None or isinstance(item, bool):
+            return item
+        if isinstance(item, str):
+            if len(item) > 4096:
+                raise ValueError("Quarantine metadata strings are limited to 4096 characters")
+            return item
+        if isinstance(item, int) and not isinstance(item, bool):
+            if abs(item) > 2**53:
+                raise ValueError("Quarantine metadata integers exceed the safe range")
+            return item
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                raise ValueError("Quarantine metadata numbers must be finite")
+            return item
+        if isinstance(item, list):
+            if len(item) > 128:
+                raise ValueError("Quarantine metadata arrays are limited to 128 items")
+            return [normalize(child, depth + 1) for child in item]
+        if isinstance(item, dict):
+            if len(item) > 64:
+                raise ValueError("Quarantine metadata objects are limited to 64 keys")
+            normalized = {}
+            for key, child in item.items():
+                if not isinstance(key, str) or not key or len(key) > 128:
+                    raise ValueError("Quarantine metadata keys must be non-empty strings of at most 128 characters")
+                normalized[key] = normalize(child, depth + 1)
+            return normalized
+        raise ValueError("Quarantine metadata must contain only JSON-compatible values")
+
+    normalized = normalize(value)
+    encoded = json.dumps(normalized, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    if len(encoded) > MAX_MANIFEST_ENTRY_METADATA_BYTES:
+        raise ValueError("Quarantine metadata exceeds the 64 KiB per-entry limit")
+    return normalized
 
 
 class IsolationStatus(Enum):
@@ -215,16 +266,29 @@ class QuarantineVault:
         return manifest
 
     def _save_manifest(self):
-        """Atomically persist the manifest relative to a pinned metadata directory."""
+        """Atomically persist a bounded manifest relative to a pinned directory."""
         if self._metadata_dir_closed:
             raise RuntimeError("Quarantine vault is closed")
+        if not isinstance(self.manifest, list) or len(self.manifest) > MAX_MANIFEST_ENTRIES:
+            raise RuntimeError("Quarantine manifest exceeds the 10000-entry limit")
+
+        encoder = json.JSONEncoder(indent=2, ensure_ascii=True, allow_nan=False)
+        chunks = []
+        total_bytes = 1
+        for chunk in encoder.iterencode(self.manifest):
+            encoded = chunk.encode("utf-8")
+            total_bytes += len(encoded)
+            if total_bytes > MAX_MANIFEST_BYTES:
+                raise RuntimeError("Quarantine manifest exceeds the 4 MiB limit")
+            chunks.append(encoded)
+        payload = b"".join(chunks) + b"\n"
+
         if self._metadata_dir_fd is None:
             directory = os.path.dirname(self.manifest_file)
             fd, temporary_path = tempfile.mkstemp(prefix=".manifest-", suffix=".tmp", dir=directory)
             try:
-                with os.fdopen(fd, "w", encoding="utf-8") as manifest_file:
-                    json.dump(self.manifest, manifest_file, indent=2)
-                    manifest_file.write("\n")
+                with os.fdopen(fd, "wb") as manifest_file:
+                    manifest_file.write(payload)
                     manifest_file.flush()
                     os.fsync(manifest_file.fileno())
                 os.replace(temporary_path, self.manifest_file)
@@ -238,10 +302,9 @@ class QuarantineVault:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
         descriptor = os.open(temporary_name, flags, 0o600, dir_fd=self._metadata_dir_fd)
         try:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as manifest_file:
+            with os.fdopen(descriptor, "wb") as manifest_file:
                 descriptor = -1
-                json.dump(self.manifest, manifest_file, indent=2)
-                manifest_file.write("\n")
+                manifest_file.write(payload)
                 manifest_file.flush()
                 os.fsync(manifest_file.fileno())
             os.replace(
@@ -373,6 +436,24 @@ class QuarantineVault:
         Returns:
             QuarantineEntry if successful, None otherwise
         """
+        # Validate all caller-controlled manifest fields before moving source bytes.
+        try:
+            metadata = _validated_metadata(metadata)
+        except (TypeError, ValueError) as exc:
+            print(f"Invalid quarantine metadata: {type(exc).__name__}")
+            return None
+        if not isinstance(malware_type, str) or not malware_type.strip() or len(malware_type) > 128:
+            print("Invalid quarantine malware classification")
+            return None
+        if (
+            not isinstance(ai_score, (int, float))
+            or isinstance(ai_score, bool)
+            or not math.isfinite(ai_score)
+            or not 0.0 <= ai_score <= 1.0
+        ):
+            print("Invalid quarantine AI score")
+            return None
+
         # Resolve the source and reject symlinks/non-regular files.
         if os.path.islink(file_path):
             print("Refusing to quarantine a symbolic link")
