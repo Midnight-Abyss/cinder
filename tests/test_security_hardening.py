@@ -34,6 +34,30 @@ def test_model_loader_fails_closed_for_invalid_checkpoint(tmp_path):
     assert detector.predict_from_json({}) == (0.5, "UNKNOWN", 0.0)
 
 
+def test_quarantine_fails_closed_when_pinned_files_directory_is_replaced(tmp_path):
+    if os.name == "nt" or os.open not in getattr(os, "supports_dir_fd", set()):
+        pytest.skip("Pinned directory descriptors are unavailable on this platform")
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "pinned-source.bin"
+    source.write_bytes(b"pinned directory fixture")
+    vault_path = tmp_path / "vault"
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(vault_path))
+        try:
+            entry = vault.quarantine_file(str(source), malware_type="test")
+            assert entry is not None
+            files_path = vault_path / "files"
+            files_path.rename(vault_path / "files-original")
+            files_path.mkdir(mode=0o700)
+            replacement = files_path / Path(entry.quarantined_path).name
+            replacement.write_bytes(b"attacker-controlled replacement")
+            assert vault.verify_integrity(entry.entry_id) is False
+            assert vault.delete_file(entry.entry_id, permanent=True) is False
+            assert replacement.read_bytes() == b"attacker-controlled replacement"
+        finally:
+            vault.close()
+
+
 def test_quarantine_requires_operator_supplied_key(tmp_path):
     with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": ""}):
         with pytest.raises(RuntimeError, match="MALWAREFORGE_QUARANTINE_FERNET_KEY"):
@@ -673,3 +697,24 @@ def test_vault_size_accounting_does_not_follow_symlinked_files(tmp_path):
         link.symlink_to(external)
 
         assert vault._get_vault_size() == len(b"vault-data")
+
+
+def test_quarantine_fails_closed_when_pinned_files_directory_is_replaced(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "pinned-source.bin"
+    source.write_bytes(b"pinned directory fixture")
+    vault_path = tmp_path / "vault"
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(vault_path))
+        entry = vault.quarantine_file(str(source), malware_type="test")
+        assert entry is not None
+        files_path = vault_path / "files"
+        moved_path = vault_path / "files-original"
+        files_path.rename(moved_path)
+        files_path.mkdir(mode=0o700)
+        replacement = files_path / Path(entry.quarantined_path).name
+        replacement.write_bytes(b"attacker-controlled replacement")
+        assert vault.verify_integrity(entry.entry_id) is False
+        assert vault.delete_file(entry.entry_id, permanent=True) is False
+        assert replacement.read_bytes() == b"attacker-controlled replacement"
+        vault.close()
