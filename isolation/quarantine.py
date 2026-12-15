@@ -964,13 +964,17 @@ class QuarantineVault:
         object_fd = None
         try:
             nofollow = getattr(os, "O_NOFOLLOW", 0)
-            if self._files_dir_fd is not None:
-                self._assert_files_directory_current()
-                object_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=self._files_dir_fd)
-                current = os.stat(name, dir_fd=self._files_dir_fd, follow_symlinks=False)
-            else:
-                object_fd = os.open(path, os.O_RDONLY | nofollow)
-                current = os.stat(path, follow_symlinks=False)
+            if self._files_dir_fd is None:
+                # Windows and other platforms without dir_fd support cannot
+                # provide the same directory-anchored no-follow guarantee via
+                # this pathname fallback. Fail closed rather than claim race
+                # resistance that the platform adapter does not implement.
+                raise RuntimeError(
+                    "Quarantine object reads require directory-relative no-follow support"
+                )
+            self._assert_files_directory_current()
+            object_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=self._files_dir_fd)
+            current = os.stat(name, dir_fd=self._files_dir_fd, follow_symlinks=False)
 
             opened = os.fstat(object_fd)
             if not stat.S_ISREG(opened.st_mode):
@@ -1080,14 +1084,13 @@ class QuarantineVault:
         directory_fd = self._files_dir_fd
         object_fd = None
         try:
-            if directory_fd is not None:
-                object_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=directory_fd)
-                opened = os.fstat(object_fd)
-                current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-            else:
-                object_fd = os.open(path, os.O_RDONLY | nofollow)
-                opened = os.fstat(object_fd)
-                current = os.stat(path, follow_symlinks=False)
+            if directory_fd is None:
+                raise RuntimeError(
+                    "Permanent quarantine deletion requires directory-relative no-follow support"
+                )
+            object_fd = os.open(name, os.O_RDONLY | nofollow, dir_fd=directory_fd)
+            opened = os.fstat(object_fd)
+            current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
             if not stat.S_ISREG(opened.st_mode) or not stat.S_ISREG(current.st_mode):
                 raise ValueError("Quarantine object must be a regular file")
             if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
