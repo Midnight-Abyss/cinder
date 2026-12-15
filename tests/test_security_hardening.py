@@ -718,3 +718,36 @@ def test_quarantine_fails_closed_when_pinned_files_directory_is_replaced(tmp_pat
         assert vault.delete_file(entry.entry_id, permanent=True) is False
         assert replacement.read_bytes() == b"attacker-controlled replacement"
         vault.close()
+
+
+def test_quarantine_closes_metadata_descriptor_if_files_descriptor_open_fails(tmp_path):
+    if os.name == "nt" or os.open not in getattr(os, "supports_dir_fd", set()):
+        pytest.skip("Pinned directory descriptors are unavailable on this platform")
+
+    key = Fernet.generate_key().decode("ascii")
+    real_open = os.open
+    real_close = os.close
+    acquired = []
+    closed = []
+
+    def fail_files_directory_open(path, flags, *args, **kwargs):
+        if flags & getattr(os, "O_DIRECTORY", 0):
+            if os.fspath(path) == os.fspath(tmp_path / "vault" / "files"):
+                raise OSError("simulated files descriptor failure")
+            descriptor = real_open(path, flags, *args, **kwargs)
+            acquired.append(descriptor)
+            return descriptor
+        return real_open(path, flags, *args, **kwargs)
+
+    def track_close(descriptor):
+        closed.append(descriptor)
+        return real_close(descriptor)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        with patch("isolation.quarantine.os.open", side_effect=fail_files_directory_open):
+            with patch("isolation.quarantine.os.close", side_effect=track_close):
+                with pytest.raises(OSError, match="simulated files descriptor failure"):
+                    QuarantineVault(vault_path=str(tmp_path / "vault"))
+
+    assert len(acquired) == 1
+    assert acquired[0] in closed
