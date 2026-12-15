@@ -519,12 +519,16 @@ class QuarantineVault:
         if not isinstance(malware_type, str) or not malware_type.strip() or len(malware_type) > 128:
             print("Invalid quarantine malware classification")
             return None
-        if (
-            not isinstance(ai_score, (int, float))
-            or isinstance(ai_score, bool)
-            or not math.isfinite(ai_score)
-            or not 0.0 <= ai_score <= 1.0
-        ):
+        try:
+            valid_ai_score = (
+                isinstance(ai_score, (int, float))
+                and not isinstance(ai_score, bool)
+                and math.isfinite(ai_score)
+                and 0.0 <= ai_score <= 1.0
+            )
+        except OverflowError:
+            valid_ai_score = False
+        if not valid_ai_score:
             print("Invalid quarantine AI score")
             return None
 
