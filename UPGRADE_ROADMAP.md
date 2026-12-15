@@ -291,3 +291,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - They do **not** eliminate the check-to-open race between directory validation and pathname-based file operations. A concurrent local actor able to mutate the vault directory may still race a later open, replace, rename, or unlink.
 - Do not describe Windows quarantine storage as race-free or equivalent to the POSIX pinned-directory-descriptor path. Full remediation requires handle-relative Windows file operations (or another demonstrably race-free object-handle design) plus native Windows race-injection tests.
 - Until that implementation is available, Windows deployments must treat the vault directory and its parent as trusted, access-controlled service state and must not grant untrusted local principals write/rename/delete rights. This operational restriction reduces exposure but is not a code-level TOCTOU fix.
+
+
+## Implementation update — 2026-12-15 (restore integrity before destination creation)
+
+- Restore now verifies the authenticated plaintext against the manifest SHA-256 before creating the destination file. It also enforces the plaintext size ceiling and creates the output with exclusive, no-follow flags.
+- Removed the prior failure path that re-opened a destination pathname for hashing and could then unlink a different object if the pathname was replaced between verification and cleanup.
+- Added a regression proving a manifest-hash mismatch leaves the restore destination absent.
+- Boundary: destination-parent directory replacement and Windows pathname-based vault operations remain separate handle-relative hardening work; this change does not claim to eliminate all restore TOCTOU races.
