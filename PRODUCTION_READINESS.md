@@ -8,7 +8,7 @@
 - CLI help no longer initializes scanner/quarantine services. The legacy training command now fails explicitly because its model/trainer contracts do not match.
 - The Docker image uses CPU-only PyTorch, runs unprivileged and excludes secrets, samples, local models and runtime state from the build context.
 - CI validates dependencies, compiles sources, runs tests and builds/smoke-tests the image.
-- Current branch head: `bbc321270555a8b3270161653a2b9abeaebca1ae`.
+- Current branch head: `75692e56ac254c12a6f9645e725100b12aeca7e3`.
 
 ## Remaining Tier 4 gates
 1. Qualify Windows native handle-relative operations, reparse-point defenses and ACL behavior; fail closed where those guarantees are unavailable.
