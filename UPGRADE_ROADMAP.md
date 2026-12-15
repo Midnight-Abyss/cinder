@@ -277,3 +277,9 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Added a Windows-only regression that replaces the initialized quarantine `files/` directory with a directory symlink and verifies the pathname fallback rejects it before opening vault objects.
 - This complements the existing regular-directory replacement and static file-symlink tests.
 - Residual limitation remains unchanged: pathname identity checks detect persistent replacement but cannot remove the check-to-open race without handle-relative operations or a stronger Windows-native handle design.
+
+## Implementation update — 2026-12-15 (bounded quarantine restore)
+
+- Quarantine restore now reads at most the configured ciphertext ceiling plus one byte, rejecting oversized objects before decryption or destination creation.
+- Added a focused regression test with a reduced test limit to prove oversized ciphertext is rejected without allocating a large fixture.
+- This bounds ciphertext buffering; it does not remove the documented Windows pathname check-to-open race.
