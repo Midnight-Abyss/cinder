@@ -330,8 +330,12 @@ class QuarantineVault:
                 sha256_hash.update(byte_block)
         return sha256_hash.hexdigest()
     
-    def _encrypt_file(self, source: str, destination: str) -> bool:
-        """Encrypt a file using Fernet AES-128-CBC."""
+    def _encrypt_file(self, source: str, destination: str, expected_identity=None) -> bool:
+        """Encrypt a file using Fernet AES-128-CBC.
+
+        When called for staged quarantine, require the opened source descriptor
+        to refer to the exact inode captured during staging.
+        """
         if not self._cipher:
             return False
         
@@ -342,6 +346,10 @@ class QuarantineVault:
             source_descriptor = os.open(source, source_flags)
             with os.fdopen(source_descriptor, "rb") as source_file:
                 source_stat = os.fstat(source_file.fileno())
+                if expected_identity is not None and (
+                    source_stat.st_dev, source_stat.st_ino
+                ) != expected_identity:
+                    raise ValueError("Quarantine source identity changed after staging")
                 if not stat.S_ISREG(source_stat.st_mode) or source_stat.st_size > MAX_QUARANTINE_FILE_BYTES:
                     raise ValueError("Quarantine source must be a regular file within the 256 MiB limit")
                 data = source_file.read(MAX_QUARANTINE_FILE_BYTES + 1)
@@ -541,7 +549,10 @@ class QuarantineVault:
                 print("Staged source differs from analyzed snapshot; refusing quarantine")
                 return None
 
-            if not self._encrypt_file(staging_path, quarantined_path):
+            staged_identity = (staged_stat.st_dev, staged_stat.st_ino)
+            if not self._encrypt_file(
+                staging_path, quarantined_path, expected_identity=staged_identity
+            ):
                 raise RuntimeError("Source encryption failed")
 
             if not hmac.compare_digest(self._calculate_hash(staging_path), staged_hash):
