@@ -217,3 +217,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Manifest loading now reads at most 4 MiB plus one byte in binary mode and only then performs strict UTF-8 decoding and JSON parsing.
 - This corrects a character-count versus byte-count mismatch that could allow multibyte UTF-8 manifests to exceed the intended read ceiling.
 - Added a regression where the character count is within the limit but the UTF-8 byte count exceeds it. This validates the parser's application-level bound, not kernel page-cache allocation.
+
+
+## Implementation update — 2026-12-15 (staged-source inode binding)
+
+- The quarantine flow now captures the staged source's device/inode identity and passes it into the encryption routine.
+- Encryption opens the staged path with no-follow semantics, verifies the opened descriptor is the exact captured inode, and only then reads/encrypts it. A pathname replacement between staging/hash and encryption is rejected rather than encrypting a different object.
+- Added a regression test that replaces the staged pathname with a different inode and verifies encryption fails without creating a vault object or altering the replacement.
+- The existing post-encryption content hash check remains in place. This narrows the scanner-to-quarantine TOCTOU window but does not make arbitrary same-user concurrent writes impossible; stronger isolation requires a descriptor-based staging/encryption pipeline and directory-handle pinning for all vault objects.
