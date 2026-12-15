@@ -29,6 +29,11 @@ except ImportError:
     CRYPTO_AVAILABLE = False
 
 
+# Manifest input is operator-controlled persistent state; keep parsing bounded.
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+MAX_MANIFEST_ENTRIES = 10000
+
+
 class IsolationStatus(Enum):
     QUARANTINED = "quarantined"
     RESTORED = "restored"
@@ -179,21 +184,31 @@ class QuarantineVault:
                 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                 descriptor = os.open("manifest.json", flags, dir_fd=self._metadata_dir_fd)
                 with os.fdopen(descriptor, "r", encoding="utf-8") as manifest_file:
-                    manifest = json.load(manifest_file)
+                    raw_manifest = manifest_file.read(MAX_MANIFEST_BYTES + 1)
+                    if len(raw_manifest) > MAX_MANIFEST_BYTES:
+                        raise RuntimeError("Quarantine manifest exceeds the 4 MiB limit")
+                    manifest = json.loads(raw_manifest)
             else:
                 flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                 descriptor = os.open(self.manifest_file, flags)
                 with os.fdopen(descriptor, "r", encoding="utf-8") as manifest_file:
-                    manifest = json.load(manifest_file)
+                    raw_manifest = manifest_file.read(MAX_MANIFEST_BYTES + 1)
+                    if len(raw_manifest) > MAX_MANIFEST_BYTES:
+                        raise RuntimeError("Quarantine manifest exceeds the 4 MiB limit")
+                    manifest = json.loads(raw_manifest)
         except FileNotFoundError:
             return []
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise RuntimeError(
                 f"Quarantine manifest is unreadable; refusing to initialize an empty vault: {self.manifest_file}"
             ) from exc
-        if not isinstance(manifest, list) or any(not isinstance(entry, dict) for entry in manifest):
+        if (
+            not isinstance(manifest, list)
+            or len(manifest) > MAX_MANIFEST_ENTRIES
+            or any(not isinstance(entry, dict) for entry in manifest)
+        ):
             raise RuntimeError(
-                f"Quarantine manifest has an invalid structure; refusing to initialize an empty vault: {self.manifest_file}"
+                f"Quarantine manifest has an invalid or oversized structure; refusing to initialize an empty vault: {self.manifest_file}"
             )
         return manifest
 
