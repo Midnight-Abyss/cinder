@@ -723,7 +723,6 @@ class QuarantineVault:
         every entry marked as requiring recovery.
         """
         report = []
-        vault_root = os.path.realpath(self.files_path)
         for entry in self.manifest:
             status = entry.get("status")
             if status not in {IsolationStatus.QUARANTINED.value, IsolationStatus.FAILED.value}:
@@ -757,15 +756,17 @@ class QuarantineVault:
                     staging_matches_manifest = False
 
             encrypted_present = False
-            quarantined_path = entry.get("quarantined_path")
-            if isinstance(quarantined_path, str) and quarantined_path:
-                try:
-                    encrypted_absolute = os.path.realpath(quarantined_path)
-                    if os.path.commonpath([vault_root, encrypted_absolute]) == vault_root:
-                        encrypted_stat = os.stat(encrypted_absolute, follow_symlinks=False)
-                        encrypted_present = stat.S_ISREG(encrypted_stat.st_mode)
-                except (OSError, ValueError):
-                    encrypted_present = False
+            try:
+                # Use the same pinned-directory/no-follow open path as integrity
+                # verification. A pathname-only stat could report a replacement
+                # directory's attacker-controlled object as a valid vault object.
+                with self._open_quarantine_object(entry) as (_encrypted_file, encrypted_stat):
+                    encrypted_present = (
+                        stat.S_ISREG(encrypted_stat.st_mode)
+                        and encrypted_stat.st_size <= MAX_QUARANTINE_CIPHERTEXT_BYTES
+                    )
+            except (OSError, RuntimeError, ValueError):
+                encrypted_present = False
 
             needs_review = (
                 status == IsolationStatus.FAILED.value
