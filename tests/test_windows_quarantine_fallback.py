@@ -59,3 +59,18 @@ def test_windows_path_fallback_rejects_static_file_symlink(tmp_path):
     finally:
         vault.close()
         patcher.stop()
+
+
+def test_windows_path_fallback_detects_files_directory_replacement(tmp_path):
+    vault, patcher = _vault(tmp_path)
+    try:
+        files_path = Path(vault.files_path)
+        original_path = files_path.with_name("files-original")
+        files_path.rename(original_path)
+        files_path.mkdir()
+
+        with pytest.raises(RuntimeError, match="replaced or moved"):
+            vault._assert_files_directory_current()
+    finally:
+        vault.close()
+        patcher.stop()
