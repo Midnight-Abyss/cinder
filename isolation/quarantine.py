@@ -32,6 +32,8 @@ except ImportError:
 # Manifest input is operator-controlled persistent state; keep parsing bounded.
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 MAX_MANIFEST_ENTRIES = 10000
+MAX_QUARANTINE_FILE_BYTES = 256 * 1024 * 1024
+MAX_QUARANTINE_CIPHERTEXT_BYTES = MAX_QUARANTINE_FILE_BYTES * 2 + 4096
 
 
 class IsolationStatus(Enum):
@@ -273,8 +275,15 @@ class QuarantineVault:
         descriptor = None
         created_identity = None
         try:
-            with open(source, "rb") as source_file:
-                data = source_file.read()
+            source_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            source_descriptor = os.open(source, source_flags)
+            with os.fdopen(source_descriptor, "rb") as source_file:
+                source_stat = os.fstat(source_file.fileno())
+                if not stat.S_ISREG(source_stat.st_mode) or source_stat.st_size > MAX_QUARANTINE_FILE_BYTES:
+                    raise ValueError("Quarantine source must be a regular file within the 256 MiB limit")
+                data = source_file.read(MAX_QUARANTINE_FILE_BYTES + 1)
+                if len(data) > MAX_QUARANTINE_FILE_BYTES:
+                    raise ValueError("Quarantine source exceeds the 256 MiB limit")
 
             encrypted = self._cipher.encrypt(data)
 
@@ -316,9 +325,21 @@ class QuarantineVault:
             return False
 
         try:
-            with open(source, "rb") as encrypted_file:
-                encrypted = encrypted_file.read()
+            source_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            source_descriptor = os.open(source, source_flags)
+            with os.fdopen(source_descriptor, "rb") as encrypted_file:
+                encrypted_stat = os.fstat(encrypted_file.fileno())
+                if (
+                    not stat.S_ISREG(encrypted_stat.st_mode)
+                    or encrypted_stat.st_size > MAX_QUARANTINE_CIPHERTEXT_BYTES
+                ):
+                    raise ValueError("Quarantine ciphertext exceeds the bounded input limit")
+                encrypted = encrypted_file.read(MAX_QUARANTINE_CIPHERTEXT_BYTES + 1)
+                if len(encrypted) > MAX_QUARANTINE_CIPHERTEXT_BYTES:
+                    raise ValueError("Quarantine ciphertext exceeds the bounded input limit")
             decrypted = self._cipher.decrypt(encrypted)
+            if len(decrypted) > MAX_QUARANTINE_FILE_BYTES:
+                raise ValueError("Decrypted quarantine file exceeds the 256 MiB limit")
             with open(destination, "xb") as output_file:
                 output_file.write(decrypted)
             return True
@@ -365,7 +386,10 @@ class QuarantineVault:
         # Check vault size
         vault_size = self._get_vault_size()
         file_size = os.path.getsize(file_path)
-        
+        if file_size > MAX_QUARANTINE_FILE_BYTES:
+            print("File exceeds the 256 MiB per-file quarantine limit")
+            return None
+
         if vault_size + file_size > self.max_size_bytes:
             print("Vault size limit reached")
             return None
