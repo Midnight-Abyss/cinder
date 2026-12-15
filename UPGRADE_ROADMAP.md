@@ -283,3 +283,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Quarantine restore now reads at most the configured ciphertext ceiling plus one byte, rejecting oversized objects before decryption or destination creation.
 - Added a focused regression test with a reduced test limit to prove oversized ciphertext is rejected without allocating a large fixture.
 - This bounds ciphertext buffering; it does not remove the documented Windows pathname check-to-open race.
+
+
+## Security boundary clarification — 2026-12-15 (Windows quarantine pathname fallback)
+
+- The Windows fallback records and rechecks the files-directory identity, rejects static symlinks, and verifies the opened object against the current pathname. These checks detect persistent replacement and many static path attacks.
+- They do **not** eliminate the check-to-open race between directory validation and pathname-based file operations. A concurrent local actor able to mutate the vault directory may still race a later open, replace, rename, or unlink.
+- Do not describe Windows quarantine storage as race-free or equivalent to the POSIX pinned-directory-descriptor path. Full remediation requires handle-relative Windows file operations (or another demonstrably race-free object-handle design) plus native Windows race-injection tests.
+- Until that implementation is available, Windows deployments must treat the vault directory and its parent as trusted, access-controlled service state and must not grant untrusted local principals write/rename/delete rights. This operational restriction reduces exposure but is not a code-level TOCTOU fix.
