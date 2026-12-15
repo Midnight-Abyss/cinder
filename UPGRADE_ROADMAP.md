@@ -202,3 +202,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Encryption and decryption now open source objects without following symlinks, require regular files, check file size, and read at most the configured bound plus one byte to detect concurrent growth.
 - Decrypted content is size-checked before writing. This bounds application-level buffering for the Fernet whole-message API; it does not provide streaming encryption or a total vault I/O budget.
 - Added regression tests for oversized-source preservation and direct encrypt/decrypt bounds. OS-level allocation and filesystem race guarantees remain dependent on the host platform.
+
+
+## Implementation update — 2026-12-15 (bounded quarantine manifest persistence)
+
+- Quarantine metadata is now copied through a bounded JSON-compatible validator before source staging: maximum depth, node count, object/array sizes, string lengths and 64 KiB serialized metadata per entry.
+- Malware classification strings and AI scores are validated; non-finite or out-of-range scores are rejected before touching the source file.
+- Manifest writes now enforce the same 4 MiB and 10,000-entry limits as manifest reads, serialize incrementally within the byte ceiling, and preserve the previous manifest on rejection.
+- Added regression tests for metadata rejection before staging, invalid scores, oversized manifest writes and entry-count overflow. These checks prevent the application from writing state it would later refuse to load; they do not make the manifest cryptographically authenticated.
