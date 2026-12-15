@@ -16,6 +16,8 @@ import io
 import secrets
 import math
 import weakref
+import threading
+from functools import wraps
 from contextlib import contextmanager
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
@@ -36,6 +38,15 @@ MAX_MANIFEST_ENTRIES = 10000
 MAX_QUARANTINE_FILE_BYTES = 256 * 1024 * 1024
 MAX_QUARANTINE_CIPHERTEXT_BYTES = 4 * ((57 + 16 * ((MAX_QUARANTINE_FILE_BYTES // 16) + 1) + 2) // 3)
 MAX_MANIFEST_ENTRY_METADATA_BYTES = 64 * 1024
+
+def _synchronized_vault_operation(method):
+    """Serialize manifest and vault mutations within one process-local instance."""
+    @wraps(method)
+    def synchronized(self, *args, **kwargs):
+        with self._operation_lock:
+            return method(self, *args, **kwargs)
+    return synchronized
+
 
 
 def _validated_metadata(value):
@@ -162,6 +173,7 @@ class QuarantineVault:
         encryption_enabled: bool = True,
         max_size_gb: int = 50
     ):
+        self._operation_lock = threading.RLock()
         self.vault_path = os.path.abspath(vault_path)
         self.encryption_enabled = encryption_enabled
         if not encryption_enabled:
@@ -238,6 +250,7 @@ class QuarantineVault:
         # deliberately read-only; operators decide how to recover preserved bytes.
         self.startup_recovery_report = self.recovery_report()
 
+    @_synchronized_vault_operation
     def close(self) -> None:
         """Release pinned vault directory descriptors."""
         for attribute in ("_files_dir_finalizer", "_metadata_dir_finalizer"):
@@ -333,6 +346,7 @@ class QuarantineVault:
             )
         return manifest
 
+    @_synchronized_vault_operation
     def _save_manifest(self):
         """Atomically persist a bounded manifest relative to a pinned directory."""
         if self._metadata_dir_closed:
@@ -514,6 +528,7 @@ class QuarantineVault:
         material = f"{file_path}-{timestamp}".encode()
         return hashlib.sha256(material).hexdigest()[:16]
     
+    @_synchronized_vault_operation
     def quarantine_file(
         self,
         file_path: str,
@@ -758,6 +773,7 @@ class QuarantineVault:
             print(f"Quarantine error: {e}")
             return None
     
+    @_synchronized_vault_operation
     def recovery_report(self) -> List[Dict]:
         """Inspect manifest-backed quarantine recovery state without changing files.
 
@@ -860,6 +876,7 @@ class QuarantineVault:
                 continue
         return report
 
+    @_synchronized_vault_operation
     def recover_staged_source(
         self,
         entry_id: str,
@@ -1051,6 +1068,7 @@ class QuarantineVault:
             print(f"Decryption error: {type(exc).__name__}")
             return False
 
+    @_synchronized_vault_operation
     def restore_file(self, entry_id: str, target_path: Optional[str] = None) -> bool:
         """
         Restore a quarantined file.
@@ -1126,6 +1144,7 @@ class QuarantineVault:
             if object_fd is not None:
                 os.close(object_fd)
 
+    @_synchronized_vault_operation
     def delete_file(self, entry_id: str, permanent: bool = False) -> bool:
         """
         Delete a quarantined file.
@@ -1159,6 +1178,7 @@ class QuarantineVault:
             print(f"Delete error: {e}")
             return False
     
+    @_synchronized_vault_operation
     def _get_entry(self, entry_id: str) -> Optional[Dict]:
         """Get entry from manifest."""
         for entry in self.manifest:
@@ -1166,6 +1186,7 @@ class QuarantineVault:
                 return entry
         return None
     
+    @_synchronized_vault_operation
     def _update_entry(self, entry_data: Dict):
         """Update entry in manifest."""
         for i, entry in enumerate(self.manifest):
@@ -1196,6 +1217,7 @@ class QuarantineVault:
                 continue
         return total
     
+    @_synchronized_vault_operation
     def _log_action(self, action: str, entry: Dict):
         """Log quarantine action."""
         log_entry = {
@@ -1214,6 +1236,7 @@ class QuarantineVault:
         """List all quarantined files."""
         return [e for e in self.manifest if e['status'] == IsolationStatus.QUARANTINED.value]
     
+    @_synchronized_vault_operation
     def verify_integrity(self, entry_id: str) -> bool:
         """Verify integrity of a quarantined file."""
         entry_data = self._get_entry(entry_id)
