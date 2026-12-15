@@ -417,7 +417,7 @@ class QuarantineVault:
             # Exclusive creation prevents following or truncating a pre-existing
             # vault path. Track the created inode so failure cleanup cannot unlink
             # a replacement installed by another process.
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
             destination_parent = os.path.dirname(os.path.abspath(destination))
             destination_name = os.path.basename(destination)
             if self._files_dir_fd is not None and destination_parent == self.files_path:
@@ -427,11 +427,23 @@ class QuarantineVault:
                 descriptor = os.open(destination, flags, 0o600)
             created_stat = os.fstat(descriptor)
             created_identity = (created_stat.st_dev, created_stat.st_ino)
-            with os.fdopen(descriptor, "wb") as encrypted_file:
+            with os.fdopen(descriptor, "w+b") as encrypted_file:
                 descriptor = None
                 encrypted_file.write(encrypted)
                 encrypted_file.flush()
                 os.fsync(encrypted_file.fileno())
+                encrypted_file.seek(0)
+                persisted_ciphertext = encrypted_file.read(
+                    MAX_QUARANTINE_CIPHERTEXT_BYTES + 1
+                )
+                if len(persisted_ciphertext) > MAX_QUARANTINE_CIPHERTEXT_BYTES:
+                    raise ValueError("Persisted quarantine ciphertext exceeds the configured limit")
+                persisted_plaintext = self._cipher.decrypt(persisted_ciphertext)
+                if not hmac.compare_digest(
+                    hashlib.sha256(persisted_plaintext).hexdigest(),
+                    hashlib.sha256(data).hexdigest(),
+                ):
+                    raise ValueError("Persisted quarantine object failed in-handle integrity verification")
             return True
         except Exception as exc:
             if descriptor is not None:
@@ -639,12 +651,10 @@ class QuarantineVault:
                     print(f"Recovery required: changed staged source retained at {staging_path}")
                 raise RuntimeError("Staged source changed during encryption; source was preserved")
 
-            with self._open_quarantine_object({"quarantined_path": quarantined_path}) as (encrypted_file, _):
-                encrypted_payload = encrypted_file.read()
-            restored_payload = self._cipher.decrypt(encrypted_payload)
-            if not hmac.compare_digest(hashlib.sha256(restored_payload).hexdigest(), staged_hash):
-                os.remove(quarantined_path)
-                raise RuntimeError("Quarantine integrity verification failed")
+            # _encrypt_file verifies the persisted ciphertext through the same
+            # exclusive creation handle. Do not reopen the pathname here: on
+            # platforms without directory-relative no-follow support that would
+            # reintroduce a path replacement race before the manifest commit.
 
             entry = QuarantineEntry(
                 entry_id=entry_id,
