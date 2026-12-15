@@ -52,6 +52,9 @@ def test_quarantine_fails_closed_when_pinned_files_directory_is_replaced(tmp_pat
             replacement = files_path / Path(entry.quarantined_path).name
             replacement.write_bytes(b"attacker-controlled replacement")
             assert vault.verify_integrity(entry.entry_id) is False
+            recovery = next(item for item in vault.recovery_report() if item["entry_id"] == entry.entry_id)
+            assert recovery["encrypted_present"] is False
+            assert recovery["needs_operator_review"] is True
             assert vault.delete_file(entry.entry_id, permanent=True) is False
             assert replacement.read_bytes() == b"attacker-controlled replacement"
         finally:
