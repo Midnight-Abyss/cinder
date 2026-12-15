@@ -270,3 +270,10 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - This is functional fallback qualification and static-link rejection coverage. It does not eliminate pathname replacement races, prove descriptor-equivalent isolation, or qualify every Windows filesystem/reparse-point type. The POSIX directory-descriptor path remains the stronger boundary.
 
 - Follow-up: the Windows pathname fallback now records the initialized `files/` directory device/inode identity and revalidates it before vault object operations. A native Windows regression renames the initialized directory, installs a replacement at the original path and verifies the fallback fails closed. This detects persistent directory replacement but does not remove the check-to-open race inherent in pathname-based operations.
+
+
+## Implementation update — 2026-12-15 (Windows vault-directory symlink replacement)
+
+- Added a Windows-only regression that replaces the initialized quarantine `files/` directory with a directory symlink and verifies the pathname fallback rejects it before opening vault objects.
+- This complements the existing regular-directory replacement and static file-symlink tests.
+- Residual limitation remains unchanged: pathname identity checks detect persistent replacement but cannot remove the check-to-open race without handle-relative operations or a stronger Windows-native handle design.
