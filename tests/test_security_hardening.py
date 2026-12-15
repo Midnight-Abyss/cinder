@@ -40,6 +40,44 @@ def test_quarantine_requires_operator_supplied_key(tmp_path):
             QuarantineVault(vault_path=str(tmp_path / "vault"))
 
 
+def test_quarantine_rejects_oversized_source_before_staging(tmp_path, monkeypatch):
+    import isolation.quarantine as quarantine_module
+
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "oversized.bin"
+    source.write_bytes(b"x" * 17)
+    monkeypatch.setattr(quarantine_module, "MAX_QUARANTINE_FILE_BYTES", 16)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        assert vault.quarantine_file(str(source)) is None
+
+    assert source.read_bytes() == b"x" * 17
+    assert list(tmp_path.glob(".quarantine-stage-*")) == []
+
+
+def test_quarantine_encrypt_and_decrypt_enforce_memory_bounds(tmp_path, monkeypatch):
+    import isolation.quarantine as quarantine_module
+
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "source.bin"
+    source.write_bytes(b"x" * 17)
+    encrypted = tmp_path / "encrypted.bin"
+    restored = tmp_path / "restored.bin"
+    monkeypatch.setattr(quarantine_module, "MAX_QUARANTINE_FILE_BYTES", 16)
+    monkeypatch.setattr(quarantine_module, "MAX_QUARANTINE_CIPHERTEXT_BYTES", 8192)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        assert vault._encrypt_file(str(source), str(encrypted)) is False
+        oversized_plaintext_token = vault._cipher.encrypt(b"x" * 17)
+        encrypted.write_bytes(oversized_plaintext_token)
+        assert vault._decrypt_file(str(encrypted), str(restored)) is False
+
+    assert not encrypted.exists() or encrypted.read_bytes() == oversized_plaintext_token
+    assert not restored.exists()
+
+
 def test_quarantine_encrypts_verifies_and_restores_file(tmp_path):
     key = Fernet.generate_key().decode("ascii")
     source = tmp_path / "sample.bin"
