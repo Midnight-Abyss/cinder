@@ -140,6 +140,54 @@ def test_quarantine_refuses_bytes_that_differ_from_analyzed_snapshot(tmp_path):
 
 
 
+def test_quarantine_rejects_oversized_metadata_before_staging_source(tmp_path, monkeypatch):
+    import isolation.quarantine as quarantine_module
+
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "metadata-bound.bin"
+    source.write_bytes(b"preserve source")
+    monkeypatch.setattr(quarantine_module, "MAX_MANIFEST_ENTRY_METADATA_BYTES", 32)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        assert vault.quarantine_file(str(source), metadata={"operator_note": "x" * 64}) is None
+        assert vault.quarantine_file(str(source), ai_score=float("nan")) is None
+
+    assert source.read_bytes() == b"preserve source"
+    assert list(tmp_path.glob(".quarantine-stage-*")) == []
+
+
+def test_quarantine_manifest_write_refuses_oversized_payload_without_replacing_file(tmp_path, monkeypatch):
+    import isolation.quarantine as quarantine_module
+
+    key = Fernet.generate_key().decode("ascii")
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        manifest_path = Path(vault.manifest_file)
+        manifest_path.write_text("[]\n", encoding="utf-8")
+        original = manifest_path.read_bytes()
+        vault.manifest = [{"entry_id": "oversized", "metadata": {"note": "x" * 128}}]
+        monkeypatch.setattr(quarantine_module, "MAX_MANIFEST_BYTES", 32)
+
+        with pytest.raises(RuntimeError, match="4 MiB limit"):
+            vault._save_manifest()
+
+        assert manifest_path.read_bytes() == original
+
+
+def test_quarantine_manifest_write_refuses_excess_entry_count(tmp_path, monkeypatch):
+    import isolation.quarantine as quarantine_module
+
+    key = Fernet.generate_key().decode("ascii")
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        vault.manifest = [{}, {}]
+        monkeypatch.setattr(quarantine_module, "MAX_MANIFEST_ENTRIES", 1)
+
+        with pytest.raises(RuntimeError, match="10000-entry limit"):
+            vault._save_manifest()
+
+
 def test_quarantine_manifest_corruption_fails_closed(tmp_path):
     key = Fernet.generate_key().decode("ascii")
     vault_path = tmp_path / "vault"
