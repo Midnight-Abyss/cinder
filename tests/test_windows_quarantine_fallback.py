@@ -21,7 +21,7 @@ def _vault(tmp_path):
     return vault, patcher
 
 
-def test_windows_path_fallback_quarantine_restore_round_trip(tmp_path):
+def test_windows_path_fallback_quarantines_but_disables_unanchored_reads(tmp_path):
     source = tmp_path / "sample.bin"
     restored = tmp_path / "restored.bin"
     payload = b"Windows pathname fallback fixture; never execute"
@@ -30,9 +30,14 @@ def test_windows_path_fallback_quarantine_restore_round_trip(tmp_path):
     try:
         entry = vault.quarantine_file(str(source))
         assert entry is not None
-        assert vault.verify_integrity(entry.entry_id) is True
-        assert vault.restore_file(entry.entry_id, str(restored)) is True
-        assert restored.read_bytes() == payload
+        encrypted = Path(entry.quarantined_path)
+        ciphertext = encrypted.read_bytes()
+        assert source.exists() is False
+        assert vault.verify_integrity(entry.entry_id) is False
+        assert vault.restore_file(entry.entry_id, str(restored)) is False
+        assert vault.delete_file(entry.entry_id, permanent=True) is False
+        assert not restored.exists()
+        assert encrypted.read_bytes() == ciphertext
     finally:
         vault.close()
         patcher.stop()
