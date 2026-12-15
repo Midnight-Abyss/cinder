@@ -1,4 +1,4 @@
-# MalwareForge — unprivileged analysis and development image.
+# MalwareForge — unprivileged CPU analysis and development image.
 FROM python:3.12-slim-bookworm
 
 LABEL org.opencontainers.image.title="MalwareForge"
@@ -8,7 +8,7 @@ ARG UID=10001
 ARG GID=10001
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential libmagic1 libmagic-dev \
+    && apt-get install -y --no-install-recommends libmagic1 \
     && groupadd --gid "${GID}" researcher \
     && useradd --uid "${UID}" --gid "${GID}" --create-home \
        --shell /usr/sbin/nologin researcher \
@@ -18,8 +18,13 @@ RUN apt-get update \
 
 WORKDIR /workspace
 COPY requirements.txt /tmp/requirements.txt
-RUN python -m pip install --no-cache-dir -r /tmp/requirements.txt \
+
+# Use the official CPU-only PyTorch wheel index to avoid pulling CUDA toolkits
+# into a CPU image. The subsequent requirements install reuses this version.
+RUN python -m pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu "torch>=2.0.0" \
+    && python -m pip install --no-cache-dir -r /tmp/requirements.txt \
     && rm -f /tmp/requirements.txt
+
 COPY --chown=researcher:researcher . /workspace/
 
 USER researcher
