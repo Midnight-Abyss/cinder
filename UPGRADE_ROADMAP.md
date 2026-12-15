@@ -306,3 +306,10 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Quarantine confidence validation now catches integer-to-float overflow during finite-number checks and rejects extreme integer scores before source staging.
 - Added a regression using a 10,001-digit integer and verified the source remains unchanged with no staging artifact.
 - This hardens input validation only; it does not alter the vault's encryption or restore trust model.
+
+
+## Implementation update — 2026-12-15 (Windows quarantine fail-closed boundary)
+
+- Quarantine-object reads and permanent deletion now require directory-relative no-follow operations. Platforms where the runtime cannot provide a pinned vault-directory descriptor no longer fall back to pathname-based open/stat/unlink sequences that could race a reparse-point or path replacement.
+- Added a platform-capability simulation test proving integrity verification, restore and permanent deletion fail closed while the encrypted object remains unchanged.
+- This deliberately reduces Windows quarantine restore/delete availability until a native handle-relative Windows adapter is implemented and tested. It is a security-preserving compatibility restriction, not a claim that Windows handle-relative support is complete.
