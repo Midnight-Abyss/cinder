@@ -187,6 +187,7 @@ class QuarantineVault:
         self._files_dir_fd = None
         self._files_dir_finalizer = None
         self._files_dir_closed = False
+        self._files_dir_identity = None
         supports_directory_fds = (
             os.name != "nt" and hasattr(os, "supports_dir_fd")
             and os.open in os.supports_dir_fd and hasattr(os, "O_DIRECTORY")
@@ -217,6 +218,14 @@ class QuarantineVault:
                 self._metadata_dir_fd = None
                 self._files_dir_fd = None
                 raise
+        files_metadata = (
+            os.fstat(self._files_dir_fd)
+            if self._files_dir_fd is not None
+            else os.lstat(self.files_path)
+        )
+        if not stat.S_ISDIR(files_metadata.st_mode):
+            raise RuntimeError("Quarantine files path must identify a directory")
+        self._files_dir_identity = (files_metadata.st_dev, files_metadata.st_ino)
         if self._metadata_dir_fd is not None:
             self._metadata_dir_finalizer = weakref.finalize(self, os.close, self._metadata_dir_fd)
         if self._files_dir_fd is not None:
@@ -242,14 +251,22 @@ class QuarantineVault:
         self._metadata_dir_closed = True
 
     def _assert_files_directory_current(self) -> None:
-        """Fail closed if the pathname no longer identifies the pinned directory."""
+        """Fail closed if the pathname no longer identifies the initialized directory."""
         if self._files_dir_closed:
             raise RuntimeError("Quarantine vault is closed")
+        try:
+            current = os.lstat(self.files_path)
+        except OSError as exc:
+            raise RuntimeError("Quarantine files directory is unavailable") from exc
+        if (
+            not stat.S_ISDIR(current.st_mode)
+            or self._files_dir_identity != (current.st_dev, current.st_ino)
+        ):
+            raise RuntimeError("Quarantine files directory was replaced or moved")
         if self._files_dir_fd is not None:
             opened = os.fstat(self._files_dir_fd)
-            current = os.lstat(self.files_path)
-            if not stat.S_ISDIR(current.st_mode) or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
-                raise RuntimeError("Quarantine files directory was replaced or moved")
+            if self._files_dir_identity != (opened.st_dev, opened.st_ino):
+                raise RuntimeError("Pinned quarantine files directory identity changed")
 
     def __enter__(self):
         return self
