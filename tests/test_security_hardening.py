@@ -179,6 +179,7 @@ def test_quarantine_rejects_oversized_metadata_before_staging_source(tmp_path, m
         vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
         assert vault.quarantine_file(str(source), metadata={"operator_note": "x" * 64}) is None
         assert vault.quarantine_file(str(source), ai_score=float("nan")) is None
+        assert vault.quarantine_file(str(source), ai_score=10 ** 10000) is None
 
     assert source.read_bytes() == b"preserve source"
     assert list(tmp_path.glob(".quarantine-stage-*")) == []
