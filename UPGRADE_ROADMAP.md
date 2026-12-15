@@ -268,3 +268,5 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Added a focused `windows-latest` CI job that installs only pytest and cryptography, then exercises the pathname-based quarantine fallback without the full ML dependency set.
 - Native Windows tests cover a quarantine/integrity/restore round trip and rejection of a static symlink/reparse-point alias where the runner permits symlink creation.
 - This is functional fallback qualification and static-link rejection coverage. It does not eliminate pathname replacement races, prove descriptor-equivalent isolation, or qualify every Windows filesystem/reparse-point type. The POSIX directory-descriptor path remains the stronger boundary.
+
+- Follow-up: the Windows pathname fallback now records the initialized `files/` directory device/inode identity and revalidates it before vault object operations. A native Windows regression renames the initialized directory, installs a replacement at the original path and verifies the fallback fails closed. This detects persistent directory replacement but does not remove the check-to-open race inherent in pathname-based operations.
