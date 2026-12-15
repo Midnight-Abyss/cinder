@@ -65,7 +65,7 @@ def test_quarantine_encrypt_and_decrypt_enforce_memory_bounds(tmp_path, monkeypa
     encrypted = tmp_path / "encrypted.bin"
     restored = tmp_path / "restored.bin"
     monkeypatch.setattr(quarantine_module, "MAX_QUARANTINE_FILE_BYTES", 16)
-    monkeypatch.setattr(quarantine_module, "MAX_QUARANTINE_CIPHERTEXT_BYTES", 8192)
+    monkeypatch.setattr(quarantine_module, "MAX_QUARANTINE_CIPHERTEXT_BYTES", 128)
 
     with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
         vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
