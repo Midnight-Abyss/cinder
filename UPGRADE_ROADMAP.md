@@ -261,3 +261,10 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - It now opens the object through the same pinned-directory, no-follow, inode-validated helper used by integrity and restore operations, and rejects ciphertext beyond the configured bound.
 - Extended the directory-replacement regression to assert the recovery report marks the encrypted object missing and requires operator review instead of trusting a replacement directory entry.
 - The report remains read-only; source staging discovery remains pathname-based in the original source directory and is not claimed to be protected by the vault directory descriptor.
+
+
+## Implementation update — 2026-12-15 (native Windows quarantine fallback tests)
+
+- Added a focused `windows-latest` CI job that installs only pytest and cryptography, then exercises the pathname-based quarantine fallback without the full ML dependency set.
+- Native Windows tests cover a quarantine/integrity/restore round trip and rejection of a static symlink/reparse-point alias where the runner permits symlink creation.
+- This is functional fallback qualification and static-link rejection coverage. It does not eliminate pathname replacement races, prove descriptor-equivalent isolation, or qualify every Windows filesystem/reparse-point type. The POSIX directory-descriptor path remains the stronger boundary.
