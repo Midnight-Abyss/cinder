@@ -299,3 +299,10 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Removed the prior failure path that re-opened a destination pathname for hashing and could then unlink a different object if the pathname was replaced between verification and cleanup.
 - Added a regression proving a manifest-hash mismatch leaves the restore destination absent.
 - Boundary: destination-parent directory replacement and Windows pathname-based vault operations remain separate handle-relative hardening work; this change does not claim to eliminate all restore TOCTOU races.
+
+
+## Implementation update — 2026-12-15 (extreme quarantine confidence values)
+
+- Quarantine confidence validation now catches integer-to-float overflow during finite-number checks and rejects extreme integer scores before source staging.
+- Added a regression using a 10,001-digit integer and verified the source remains unchanged with no staging artifact.
+- This hardens input validation only; it does not alter the vault's encryption or restore trust model.
