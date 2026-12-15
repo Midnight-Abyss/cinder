@@ -988,16 +988,34 @@ class QuarantineVault:
             if directory_fd is not None:
                 os.close(directory_fd)
 
-    def _decrypt_quarantine_object(self, entry_data: Dict, destination: str) -> bool:
-        """Decrypt from an already-opened quarantine inode into an exclusive target."""
+    def _decrypt_quarantine_object(
+        self, entry_data: Dict, destination: str, expected_sha256: Optional[str] = None
+    ) -> bool:
+        """Verify decrypted bytes before creating an exclusive restore destination."""
         try:
             with self._open_quarantine_object(entry_data) as (encrypted_file, _metadata):
                 encrypted = encrypted_file.read(MAX_QUARANTINE_CIPHERTEXT_BYTES + 1)
             if len(encrypted) > MAX_QUARANTINE_CIPHERTEXT_BYTES:
                 raise ValueError("Quarantine ciphertext exceeds the configured size limit")
             decrypted = self._cipher.decrypt(encrypted)
-            with open(destination, "xb") as output_file:
+            if len(decrypted) > MAX_QUARANTINE_FILE_BYTES:
+                raise ValueError("Decrypted quarantine file exceeds the 256 MiB limit")
+            if expected_sha256 is not None:
+                if not isinstance(expected_sha256, str) or re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha256) is None:
+                    raise ValueError("Invalid expected restore SHA-256")
+                actual_sha256 = hashlib.sha256(decrypted).hexdigest()
+                if not hmac.compare_digest(actual_sha256, expected_sha256.lower()):
+                    raise ValueError("Decrypted quarantine content does not match the manifest hash")
+
+            # Authenticate and hash the complete plaintext before creating any
+            # destination. A failed integrity check therefore cannot trigger
+            # cleanup against a pathname that an attacker may have replaced.
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(destination, flags, 0o600)
+            with os.fdopen(descriptor, "wb") as output_file:
                 output_file.write(decrypted)
+                output_file.flush()
+                os.fsync(output_file.fileno())
             return True
         except Exception as exc:
             print(f"Decryption error: {type(exc).__name__}")
@@ -1031,11 +1049,9 @@ class QuarantineVault:
             # Decrypt through an opened, no-follow descriptor rather than reopening
             # a pathname after validation.
             os.makedirs(os.path.dirname(target_path), exist_ok=True)
-            if not self._decrypt_quarantine_object(entry_data, target_path):
-                return False
-            if self._calculate_hash(target_path) != entry_data['file_hash']:
-                os.remove(target_path)
-                print("Restored file integrity verification failed")
+            if not self._decrypt_quarantine_object(
+                entry_data, target_path, expected_sha256=entry_data.get("file_hash")
+            ):
                 return False
             
             # Update manifest
