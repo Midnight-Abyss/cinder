@@ -14,6 +14,7 @@ import tempfile
 import stat
 import io
 import secrets
+import weakref
 from contextlib import contextmanager
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
@@ -123,6 +124,7 @@ class QuarantineVault:
         # Initialize metadata storage
         self.manifest_file = os.path.join(self.metadata_path, "manifest.json")
         self._metadata_dir_fd = None
+        self._metadata_dir_finalizer = None
         if os.name != "nt" and hasattr(os, "supports_dir_fd") and os.open in os.supports_dir_fd:
             directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
             self._metadata_dir_fd = os.open(self.metadata_path, directory_flags)
@@ -132,6 +134,8 @@ class QuarantineVault:
                 os.close(self._metadata_dir_fd)
                 self._metadata_dir_fd = None
                 raise RuntimeError("Quarantine metadata directory changed during initialization")
+        if self._metadata_dir_fd is not None:
+            self._metadata_dir_finalizer = weakref.finalize(self, os.close, self._metadata_dir_fd)
         self.manifest = self._load_manifest()
         
         # Initialize encryption cipher
@@ -139,6 +143,20 @@ class QuarantineVault:
         # Surface interrupted quarantine work immediately after startup. This is
         # deliberately read-only; operators decide how to recover preserved bytes.
         self.startup_recovery_report = self.recovery_report()
+
+    def close(self) -> None:
+        """Release the pinned metadata directory descriptor, if one is open."""
+        finalizer = self._metadata_dir_finalizer
+        if finalizer is not None and finalizer.alive:
+            finalizer()
+        self._metadata_dir_finalizer = None
+        self._metadata_dir_fd = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.close()
     
     def _init_cipher(self):
         """Load a Fernet key supplied by the operator or an external secret manager."""
