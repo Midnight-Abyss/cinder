@@ -253,3 +253,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Directory-descriptor initialization now closes every descriptor acquired if a later directory open or identity check fails, before constructor finalizers have been registered.
 - Added a regression that forces the files directory descriptor open to fail after metadata has been pinned and verifies the earlier descriptor is closed.
 - This is resource-lifecycle hardening; it does not change the documented Windows pathname fallback or same-UID mutation limitations.
+
+
+## Implementation update — 2026-12-15 (recovery report uses pinned object access)
+
+- Recovery reporting no longer uses a pathname-only stat to decide whether a manifest-backed encrypted object exists.
+- It now opens the object through the same pinned-directory, no-follow, inode-validated helper used by integrity and restore operations, and rejects ciphertext beyond the configured bound.
+- Extended the directory-replacement regression to assert the recovery report marks the encrypted object missing and requires operator review instead of trusting a replacement directory entry.
+- The report remains read-only; source staging discovery remains pathname-based in the original source directory and is not claimed to be protected by the vault directory descriptor.
