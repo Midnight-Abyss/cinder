@@ -13,6 +13,7 @@ import tarfile
 import tempfile
 import stat
 import io
+import secrets
 from contextlib import contextmanager
 from typing import Dict, List, Optional
 from dataclasses import dataclass, field
@@ -121,6 +122,16 @@ class QuarantineVault:
         
         # Initialize metadata storage
         self.manifest_file = os.path.join(self.metadata_path, "manifest.json")
+        self._metadata_dir_fd = None
+        if os.name != "nt" and hasattr(os, "supports_dir_fd") and os.open in os.supports_dir_fd:
+            directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+            self._metadata_dir_fd = os.open(self.metadata_path, directory_flags)
+            opened = os.fstat(self._metadata_dir_fd)
+            current = os.lstat(self.metadata_path)
+            if not stat.S_ISDIR(opened.st_mode) or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+                os.close(self._metadata_dir_fd)
+                self._metadata_dir_fd = None
+                raise RuntimeError("Quarantine metadata directory changed during initialization")
         self.manifest = self._load_manifest()
         
         # Initialize encryption cipher
@@ -142,12 +153,20 @@ class QuarantineVault:
             raise RuntimeError("Invalid MALWAREFORGE_QUARANTINE_FERNET_KEY") from exc
 
     def _load_manifest(self) -> List[Dict]:
-        """Load the manifest without masking corruption as an empty vault."""
-        if not os.path.exists(self.manifest_file):
-            return []
+        """Load the manifest without following a manifest symlink."""
         try:
-            with open(self.manifest_file, "r", encoding="utf-8") as manifest_file:
-                manifest = json.load(manifest_file)
+            if self._metadata_dir_fd is not None:
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                descriptor = os.open("manifest.json", flags, dir_fd=self._metadata_dir_fd)
+                with os.fdopen(descriptor, "r", encoding="utf-8") as manifest_file:
+                    manifest = json.load(manifest_file)
+            else:
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                descriptor = os.open(self.manifest_file, flags)
+                with os.fdopen(descriptor, "r", encoding="utf-8") as manifest_file:
+                    manifest = json.load(manifest_file)
+        except FileNotFoundError:
+            return []
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise RuntimeError(
                 f"Quarantine manifest is unreadable; refusing to initialize an empty vault: {self.manifest_file}"
@@ -159,32 +178,48 @@ class QuarantineVault:
         return manifest
 
     def _save_manifest(self):
-        """Atomically persist the manifest so a crash cannot truncate the active file."""
-        directory = os.path.dirname(self.manifest_file)
-        fd, temporary_path = tempfile.mkstemp(prefix=".manifest-", suffix=".tmp", dir=directory)
+        """Atomically persist the manifest relative to a pinned metadata directory."""
+        if self._metadata_dir_fd is None:
+            directory = os.path.dirname(self.manifest_file)
+            fd, temporary_path = tempfile.mkstemp(prefix=".manifest-", suffix=".tmp", dir=directory)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as manifest_file:
+                    json.dump(self.manifest, manifest_file, indent=2)
+                    manifest_file.write("\\n")
+                    manifest_file.flush()
+                    os.fsync(manifest_file.fileno())
+                os.replace(temporary_path, self.manifest_file)
+                temporary_path = ""
+            finally:
+                if temporary_path and os.path.exists(temporary_path):
+                    os.unlink(temporary_path)
+            return
+
+        temporary_name = f".manifest-{os.getpid()}-{secrets.token_hex(12)}.tmp"
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(temporary_name, flags, 0o600, dir_fd=self._metadata_dir_fd)
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as manifest_file:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as manifest_file:
+                descriptor = -1
                 json.dump(self.manifest, manifest_file, indent=2)
-                manifest_file.write("\n")
+                manifest_file.write("\\n")
                 manifest_file.flush()
                 os.fsync(manifest_file.fileno())
-            os.replace(temporary_path, self.manifest_file)
-            temporary_path = ""
-            # Persist the directory entry where supported.
-            try:
-                directory_fd = os.open(directory, os.O_RDONLY)
-            except OSError:
-                # Some platforms do not permit opening directories for fsync.
-                directory_fd = None
-            if directory_fd is not None:
-                try:
-                    os.fsync(directory_fd)
-                finally:
-                    os.close(directory_fd)
+            os.replace(
+                temporary_name,
+                "manifest.json",
+                src_dir_fd=self._metadata_dir_fd,
+                dst_dir_fd=self._metadata_dir_fd,
+            )
+            os.fsync(self._metadata_dir_fd)
         finally:
-            if temporary_path and os.path.exists(temporary_path):
-                os.unlink(temporary_path)
-    
+            if descriptor >= 0:
+                os.close(descriptor)
+            try:
+                os.unlink(temporary_name, dir_fd=self._metadata_dir_fd)
+            except FileNotFoundError:
+                pass
+
     def _calculate_hash(self, file_path: str) -> str:
         """Calculate SHA256 hash of a file."""
         sha256_hash = hashlib.sha256()
