@@ -313,3 +313,9 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Quarantine-object reads and permanent deletion now require directory-relative no-follow operations. Platforms where the runtime cannot provide a pinned vault-directory descriptor no longer fall back to pathname-based open/stat/unlink sequences that could race a reparse-point or path replacement.
 - Added a platform-capability simulation test proving integrity verification, restore and permanent deletion fail closed while the encrypted object remains unchanged.
 - This deliberately reduces Windows quarantine restore/delete availability until a native handle-relative Windows adapter is implemented and tested. It is a security-preserving compatibility restriction, not a claim that Windows handle-relative support is complete.
+
+
+## Implementation refinement — Windows quarantine creation verification
+
+- Encrypted quarantine output is now verified by decrypting and hashing bytes through the same exclusive read/write file handle used to create the object. This avoids reopening a just-created pathname during the quarantine commit path and preserves safe quarantine creation on Windows.
+- Windows continues to fail closed for later object reads/restores and permanent deletion until a native handle-relative no-follow adapter is implemented. Tests now explicitly verify this reduced capability and preservation of ciphertext rather than claiming a secure Windows restore round trip.
