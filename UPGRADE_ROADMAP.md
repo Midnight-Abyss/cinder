@@ -319,3 +319,10 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 
 - Encrypted quarantine output is now verified by decrypting and hashing bytes through the same exclusive read/write file handle used to create the object. This avoids reopening a just-created pathname during the quarantine commit path and preserves safe quarantine creation on Windows.
 - Windows continues to fail closed for later object reads/restores and permanent deletion until a native handle-relative no-follow adapter is implemented. Tests now explicitly verify this reduced capability and preservation of ciphertext rather than claiming a secure Windows restore round trip.
+
+
+## Implementation update — 2026-12-15 (quarantine manifest parser exhaustion)
+
+- The bounded quarantine manifest reader now normalizes JSON parser recursion exhaustion into the same fail-closed initialization error used for malformed or unreadable manifests.
+- Added a deeply nested, size-bounded manifest regression. This prevents a crafted manifest from escaping the vault's controlled error boundary as an uncaught `RecursionError`.
+- The 4 MiB byte limit and 10,000-entry limit remain in force; this change does not add a separate semantic nesting-depth limit for valid JSON structures.
