@@ -1238,7 +1238,7 @@ class QuarantineVault:
             "original_path": original_path,
             "file_hash": file_hash,
         }
-        payload = (json.dumps(log_entry, ensure_ascii=True, separators=(",", ":")) + "\\n").encode("utf-8")
+        payload = (json.dumps(log_entry, ensure_ascii=True, separators=(",", ":")) + "\n").encode("utf-8")
         if len(payload) > 8192:
             raise ValueError("Quarantine audit record exceeds the 8 KiB limit")
         log_file = os.path.join(
