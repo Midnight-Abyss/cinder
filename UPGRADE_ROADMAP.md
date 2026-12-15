@@ -246,3 +246,10 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Encrypted-object creation, opening, integrity reads, permanent deletion, and vault-size accounting now use descriptor-relative operations where supported. The directory pathname is checked against the pinned device/inode identity and operations fail closed if it is moved or replaced.
 - Added regression coverage that renames the pinned directory, installs a replacement at the original pathname, and verifies integrity/deletion cannot follow the replacement or remove attacker-controlled bytes.
 - Platforms without the required directory-descriptor APIs retain the pathname-based fallback; this is not claimed to provide equivalent directory-replacement resistance. Same-UID concurrent mutation within the pinned directory remains a separate race boundary.
+
+
+## Implementation update — 2026-12-15 (partial vault initialization cleanup)
+
+- Directory-descriptor initialization now closes every descriptor acquired if a later directory open or identity check fails, before constructor finalizers have been registered.
+- Added a regression that forces the files directory descriptor open to fail after metadata has been pinned and verifies the earlier descriptor is closed.
+- This is resource-lifecycle hardening; it does not change the documented Windows pathname fallback or same-UID mutation limitations.
