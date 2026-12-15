@@ -225,3 +225,10 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Encryption opens the staged path with no-follow semantics, verifies the opened descriptor is the exact captured inode, and only then reads/encrypts it. A pathname replacement between staging/hash and encryption is rejected rather than encrypting a different object.
 - Added a regression test that replaces the staged pathname with a different inode and verifies encryption fails without creating a vault object or altering the replacement.
 - The existing post-encryption content hash check remains in place. This narrows the scanner-to-quarantine TOCTOU window but does not make arbitrary same-user concurrent writes impossible; stronger isolation requires a descriptor-based staging/encryption pipeline and directory-handle pinning for all vault objects.
+
+
+## Implementation update — 2026-12-15 (vault size accounting does not follow symlinks)
+
+- Vault capacity accounting now uses no-follow file metadata and counts only regular files. A symlink inside the vault can no longer make an external target's size count toward the vault quota.
+- Added regression coverage with a regular vault object and a symlink to a larger external file.
+- This prevents external-target size influence; it does not replace descriptor-relative operations for all vault writes or provide a global filesystem quota.
