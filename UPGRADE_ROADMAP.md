@@ -238,3 +238,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Review confirms the metadata directory is pinned by a directory descriptor on supported POSIX systems, but the `files/` directory is still reopened by pathname in encrypted-object read/delete paths. Final-component `O_NOFOLLOW` checks and inode validation narrow symlink/replacement risk, but do not anchor all operations to one directory handle across the vault lifecycle.
 - Follow-up: pin and lifecycle-manage a `files/` directory descriptor, then route encrypted-object creation, open, unlink, size accounting and integrity verification through `dir_fd` operations. Preserve the Windows fallback as an explicitly weaker platform boundary and add directory-rename/replacement regression tests.
 - No code change is claimed in this audit note; same-UID directory mutation remains an open TOCTOU boundary until descriptor anchoring is implemented and tested.
+
+
+## Implementation update — 2026-12-15 (pinned encrypted-object directory)
+
+- Pinned the vault `files/` directory descriptor during POSIX initialization and registered deterministic cleanup alongside the metadata descriptor.
+- Encrypted-object creation, opening, integrity reads, permanent deletion, and vault-size accounting now use descriptor-relative operations where supported. The directory pathname is checked against the pinned device/inode identity and operations fail closed if it is moved or replaced.
+- Added regression coverage that renames the pinned directory, installs a replacement at the original pathname, and verifies integrity/deletion cannot follow the replacement or remove attacker-controlled bytes.
+- Platforms without the required directory-descriptor APIs retain the pathname-based fallback; this is not claimed to provide equivalent directory-replacement resistance. Same-UID concurrent mutation within the pinned directory remains a separate race boundary.
