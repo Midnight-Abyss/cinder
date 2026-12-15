@@ -170,3 +170,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 
 - Initialization no longer changes permissions on an existing directory. Newly created vault directories use mode 0700; existing directories must already be service-user-owned and private or initialization fails.
 - This avoids surprising permission changes to arbitrary paths if an operator supplies an unsafe vault location. Provision the dedicated vault path explicitly before starting the service.
+
+
+## Implementation update — 2026-12-15 (pinned quarantine metadata directory)
+
+- On POSIX systems with dir_fd support, initialization opens and retains the metadata directory descriptor with directory/no-follow flags and verifies its device/inode against the directory entry.
+- Manifest reads reject symlinked manifest files and are opened relative to the pinned directory descriptor. Manifest writes create an exclusive 0600 temporary file, atomically replace the manifest relative to that same descriptor, and fsync the pinned directory.
+- Added a regression that renames the metadata directory and replaces its original pathname with a symlink; the manifest write remains anchored to the originally opened directory and does not write into the attacker-controlled target.
+- Windows retains the pathname-based fallback; this change does not claim Windows handle-relative equivalence or eliminate all same-UID mutation risks elsewhere in the vault. Source-file scanner-to-quarantine identity binding remains a separate release gate.
