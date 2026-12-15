@@ -777,3 +777,26 @@ def test_quarantine_restore_rejects_oversized_ciphertext_before_decryption(
     assert vault._decrypt_quarantine_object({}, str(destination)) is False
     assert not destination.exists()
     assert "ValueError" in capsys.readouterr().out
+
+
+def test_restore_hash_mismatch_does_not_create_destination(tmp_path):
+    key = Fernet.generate_key()
+    destination = tmp_path / "must-not-exist.bin"
+    plaintext = b"authenticated but not the manifest snapshot"
+    encrypted = Fernet(key).encrypt(plaintext)
+
+    class FakeVault:
+        _cipher = Fernet(key)
+
+        @contextmanager
+        def _open_quarantine_object(self, _entry):
+            yield io.BytesIO(encrypted), None
+
+    import io
+    from contextlib import contextmanager
+
+    vault = FakeVault()
+    assert vault._decrypt_quarantine_object(
+        {}, str(destination), expected_sha256=hashlib.sha256(b"different").hexdigest()
+    ) is False
+    assert not destination.exists()
