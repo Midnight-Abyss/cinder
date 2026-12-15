@@ -411,12 +411,16 @@ class QuarantineVault:
                     pass
             if created_identity is not None:
                 try:
-                    current = os.stat(destination, follow_symlinks=False)
-                    if (
-                        stat.S_ISREG(current.st_mode)
-                        and (current.st_dev, current.st_ino) == created_identity
-                    ):
-                        os.unlink(destination)
+                    destination_parent = os.path.dirname(os.path.abspath(destination))
+                    destination_name = os.path.basename(destination)
+                    if self._files_dir_fd is not None and destination_parent == self.files_path:
+                        current = os.stat(destination_name, dir_fd=self._files_dir_fd, follow_symlinks=False)
+                        if stat.S_ISREG(current.st_mode) and (current.st_dev, current.st_ino) == created_identity:
+                            os.unlink(destination_name, dir_fd=self._files_dir_fd)
+                    else:
+                        current = os.stat(destination, follow_symlinks=False)
+                        if stat.S_ISREG(current.st_mode) and (current.st_dev, current.st_ino) == created_identity:
+                            os.unlink(destination)
                 except OSError:
                     pass
             print(f"Encryption error: {type(exc).__name__}")
