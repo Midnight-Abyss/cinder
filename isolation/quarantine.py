@@ -1252,7 +1252,12 @@ class QuarantineVault:
                 raise RuntimeError("Quarantine audit log must be a regular file")
             if os.name != "nt" and stat.S_IMODE(metadata.st_mode) & 0o077:
                 os.fchmod(descriptor, 0o600)
-            os.write(descriptor, payload)
+            remaining = memoryview(payload)
+            while remaining:
+                written = os.write(descriptor, remaining)
+                if written <= 0:
+                    raise OSError("Quarantine audit log write made no progress")
+                remaining = remaining[written:]
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
