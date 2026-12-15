@@ -15,7 +15,7 @@ MalwareForge is a local file-triage prototype combining signature/hash/YARA anal
 - **Quarantine:** encrypted vault objects, manifest metadata, integrity checks, and operator-guided restore/recovery paths.
 - **Remediation:** actions are exposed through the remediation module and may affect the host; review and test them in an isolated lab before use.
 
-The scanner and quarantine/recovery paths do not execute submitted malware samples. Do not infer detection coverage, accuracy or throughput from the presence of a model or scanner.
+The scanner and quarantine/recovery paths do not execute submitted malware samples. On Windows, quarantine creation is covered by a fallback test, but later object verification, restore and permanent deletion deliberately fail closed until native handle-relative Windows operations are implemented and qualified; do not assume full Windows quarantine parity. Do not infer detection coverage, accuracy or throughput from the presence of a model or scanner.
 
 ## Installation
 
