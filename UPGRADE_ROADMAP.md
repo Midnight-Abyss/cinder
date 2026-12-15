@@ -232,3 +232,9 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Vault capacity accounting now uses no-follow file metadata and counts only regular files. A symlink inside the vault can no longer make an external target's size count toward the vault quota.
 - Added regression coverage with a regular vault object and a symlink to a larger external file.
 - This prevents external-target size influence; it does not replace descriptor-relative operations for all vault writes or provide a global filesystem quota.
+
+## Audit finding — 2026-12-15 (vault files-directory handle anchoring)
+
+- Review confirms the metadata directory is pinned by a directory descriptor on supported POSIX systems, but the `files/` directory is still reopened by pathname in encrypted-object read/delete paths. Final-component `O_NOFOLLOW` checks and inode validation narrow symlink/replacement risk, but do not anchor all operations to one directory handle across the vault lifecycle.
+- Follow-up: pin and lifecycle-manage a `files/` directory descriptor, then route encrypted-object creation, open, unlink, size accounting and integrity verification through `dir_fd` operations. Preserve the Windows fallback as an explicitly weaker platform boundary and add directory-rename/replacement regression tests.
+- No code change is claimed in this audit note; same-UID directory mutation remains an open TOCTOU boundary until descriptor anchoring is implemented and tested.
