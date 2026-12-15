@@ -24,7 +24,7 @@ The scanner and quarantine/recovery paths do not execute submitted malware sampl
 cd MalwareForge
 pip install -r requirements.txt
 python train_lstm.py --mode train --data-dir ./samples
-python MalwareForge.py --help
+python MalwareForge.py --help --help
 ```
 
 ### Windows (Executable)
@@ -40,12 +40,12 @@ MalwareForge.exe --help
 
 ### Scan a directory
 ```bash
-python MalwareForge.py scan /path/to/scan --ai --quarantine
+python MalwareForge.py scan /path/to/scan
 ```
 
 ### Analyze a single file
 ```bash
-python MalwareForge.py analyze malicious.exe --full
+python MalwareForge.py analyze suspicious.exe
 ```
 
 ### Train LSTM model
