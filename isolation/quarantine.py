@@ -1077,7 +1077,9 @@ class QuarantineVault:
             for f in filenames:
                 fp = os.path.join(dirpath, f)
                 try:
-                    total += os.path.getsize(fp)
+                    metadata = os.stat(fp, follow_symlinks=False)
+                    if stat.S_ISREG(metadata.st_mode):
+                        total += metadata.st_size
                 except OSError:
                     pass
         return total
