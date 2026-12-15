@@ -23,3 +23,15 @@ jobs:
           python -m pip install -r requirements.txt
       - name: Run tests
         run: python -m pytest -q
+
+  windows-quarantine-fallback:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install focused Windows test dependencies
+        run: python -m pip install pytest cryptography
+      - name: Validate Windows pathname fallback
+        run: python -m pytest -q tests/test_windows_quarantine_fallback.py
