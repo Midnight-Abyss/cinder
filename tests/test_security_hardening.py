@@ -109,8 +109,8 @@ def test_quarantine_preserves_source_if_it_changes_during_encryption(tmp_path):
         vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
         encrypt = vault._encrypt_file
 
-        def mutate_after_encryption(src, dst):
-            result = encrypt(src, dst)
+        def mutate_after_encryption(src, dst, **kwargs):
+            result = encrypt(src, dst, **kwargs)
             Path(src).write_bytes(b"changed fixture")
             return result
 
@@ -446,6 +446,29 @@ def test_quarantine_encryption_failure_removes_only_its_partial_object(tmp_path)
         with patch("isolation.quarantine.os.fsync", side_effect=OSError("simulated flush failure")):
             assert vault._encrypt_file(str(source), str(destination)) is False
         assert not destination.exists()
+
+
+
+
+def test_quarantine_encryption_rejects_replaced_staged_inode(tmp_path):
+    key = Fernet.generate_key().decode("ascii")
+    source = tmp_path / "staged.bin"
+    replacement = tmp_path / "replacement.bin"
+    destination = tmp_path / "vault-object.enc"
+    source.write_bytes(b"captured staged inode")
+    replacement.write_bytes(b"replacement inode")
+    captured = os.stat(source, follow_symlinks=False)
+    expected_identity = (captured.st_dev, captured.st_ino)
+    os.replace(replacement, source)
+
+    with patch.dict(os.environ, {"MALWAREFORGE_QUARANTINE_FERNET_KEY": key}):
+        vault = QuarantineVault(vault_path=str(tmp_path / "vault"))
+        assert vault._encrypt_file(
+            str(source), str(destination), expected_identity=expected_identity
+        ) is False
+
+    assert source.read_bytes() == b"replacement inode"
+    assert not destination.exists()
 
 
 def test_quarantine_encryption_error_does_not_log_raw_exception_details(tmp_path, capsys):
