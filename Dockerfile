@@ -1,30 +1,30 @@
-# MalwareForge — Dockerfile
-# Security research tool for malware analysis
+# MalwareForge — unprivileged analysis and development image.
 FROM python:3.12-slim-bookworm
 
-LABEL maintainer="morningstar"
 LABEL org.opencontainers.image.title="MalwareForge"
 LABEL org.opencontainers.image.description="Malware analysis and detection research tool"
 
-ARG UID=1000 GID=1000
+ARG UID=10001
+ARG GID=10001
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git curl wget python3-pip \
-    && rm -rf /var/lib/apt/lists/* \
-    && useradd -m -u $UID -g $GID -s /bin/bash researcher \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential libmagic1 libmagic-dev \
+    && groupadd --gid "${GID}" researcher \
+    && useradd --uid "${UID}" --gid "${GID}" --create-home \
+       --shell /usr/sbin/nologin researcher \
     && mkdir -p /workspace /home/researcher/.config \
-    && chown -R $UID:$GID /workspace
-
-# Install Python deps
-COPY MalwareForge/requirements.txt /tmp/reqs.txt 2>/dev/null || true
-RUN pip install --no-cache-dir -r /tmp/reqs.txt 2>/dev/null || true \
-    && rm -f /tmp/reqs.txt
+    && chown -R "${UID}:${GID}" /workspace /home/researcher \
+    && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /workspace
-COPY --chown=$UID:$GID MalwareForge/ /workspace/MalwareForge/
+COPY requirements.txt /tmp/requirements.txt
+RUN python -m pip install --no-cache-dir -r /tmp/requirements.txt \
+    && rm -f /tmp/requirements.txt
+COPY --chown=researcher:researcher . /workspace/
 
 USER researcher
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPATH=/workspace
 
-# NOTE: AI models (LSTM) require pytorch+transformers — load separately
-CMD ["python3", "-c", "print('MalwareForge ready. Run: python3 MalwareForge.py --help')"]
+CMD ["python3", "MalwareForge.py", "--help"]
