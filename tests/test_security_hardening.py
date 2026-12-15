@@ -756,3 +756,24 @@ def test_quarantine_closes_metadata_descriptor_if_files_descriptor_open_fails(tm
 
     assert len(acquired) == 1
     assert acquired[0] in closed
+
+def test_quarantine_restore_rejects_oversized_ciphertext_before_decryption(
+    tmp_path, monkeypatch, capsys
+):
+    import io
+    from contextlib import contextmanager
+    import isolation.quarantine as quarantine_module
+
+    vault = QuarantineVault.__new__(QuarantineVault)
+    destination = tmp_path / "restored.bin"
+    monkeypatch.setattr(quarantine_module, "MAX_QUARANTINE_CIPHERTEXT_BYTES", 8)
+
+    @contextmanager
+    def oversized_object(_entry):
+        yield io.BytesIO(b"x" * 9), None
+
+    monkeypatch.setattr(vault, "_open_quarantine_object", oversized_object)
+
+    assert vault._decrypt_quarantine_object({}, str(destination)) is False
+    assert not destination.exists()
+    assert "ValueError" in capsys.readouterr().out
