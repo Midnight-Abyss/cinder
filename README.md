@@ -4,66 +4,18 @@ Local malware analysis, file triage, and quarantine tooling.
 
 
 ## Overview
-MalwareForge is a comprehensive malware analysis system combining **signature-based detection** with **LSTM neural networks** for AI-powered verification, isolation, and mitigation.
 
-```
-    ┌─────────────────────────────────────────────────────────────────┐
-    │                     MalwareForge Pipeline                       │
-    │                                                                 │
-    │  Files ──► Scanner ──► Signature Engine ──► LSTM AI ──► Result │
-    │                            │                      │              │
-    │                            ▼                      ▼              │
-    │                    ┌───────────────┐      ┌───────────────┐     │
-    │                    │ YARA + Hash  │      │  LSTM Model   │     │
-    │                    │  Detection   │      │  Verification │     │
-    │                    └───────────────┘      └───────────────┘     │
-    │                            │                      │              │
-    │                            ▼                      ▼              │
-    │                    ┌──────────────────────────────┐             │
-    │                    │  Threat Classification       │             │
-    │                    │  clean/suspicious/malicious │             │
-    │                    └──────────────────────────────┘             │
-    │                               │                                 │
-    │                               ▼                                 │
-    │                    ┌───────────────────────┐                    │
-    │                    │ Quarantine + Remediation│                   │
-    │                    └───────────────────────┘                   │
-    └─────────────────────────────────────────────────────────────────┘
-```
+MalwareForge is a local file-triage prototype combining signature/hash/YARA analysis, optional LSTM inference, recursive directory scanning, and an encrypted quarantine workflow. It can produce analysis scores and recommended actions; these outputs require analyst validation and are not a malware verdict by themselves.
 
-## Features
+## Implemented components
 
-### 1. Signature Engine
-- **YARA rule matching** for known malware patterns
-- **Hash-based detection** (MD5, SHA1, SHA256)
-- **Entropy analysis** for packed/encrypted files
-- **PE header parsing** for executable analysis
+- **Signature analysis:** hash matching, YARA rules where the optional YARA dependency is available, and file-format/entropy indicators implemented by the signature engine.
+- **Optional model inference:** an LSTM detector can be invoked when a compatible trained model is available. Model quality depends on the training corpus and has not been established by a reproducible public benchmark in this repository.
+- **Recursive scanning:** bounded per-file size and configurable worker-based scanning.
+- **Quarantine:** encrypted vault objects, manifest metadata, integrity checks, and operator-guided restore/recovery paths.
+- **Remediation:** actions are exposed through the remediation module and may affect the host; review and test them in an isolated lab before use.
 
-### 2. LSTM AI Detector
-- **Bidirectional LSTM** neural network
-- **Byte-level n-gram features** (configurable 3-5 bytes)
-- **Vocabulary size**: 4096 features
-- **Sequence length**: 512 bytes (configurable)
-- **Real-time inference**: ~50ms per file
-
-### 3. Recursive Scanner
-- **Multi-threaded** parallel scanning (default: 8 workers)
-- **Smart exclusion** of system directories
-- **Extension-based filtering** (executables, scripts, archives)
-- **Progress tracking** with ETA estimation
-- **Size limits** (default: 100MB per file)
-
-### 4. Quarantine Vault
-- **AES-256 encryption** for stored samples
-- **Integrity verification** (SHA256 hash checking)
-- **Export/backup** capabilities
-- **Manifest tracking** with full audit log
-
-### 5. Mitigation Engine
-- **Process termination** with confirmation
-- **Network blocking** (iptables/Windows Firewall)
-- **Registry cleanup** (Windows-specific)
-- **Scheduled remediation** actions
+The scanner and quarantine/recovery paths do not execute submitted malware samples. Do not infer detection coverage, accuracy or throughput from the presence of a model or scanner.
 
 ## Installation
 
@@ -194,7 +146,7 @@ python -m pytest tests/ --cov=MalwareForge --cov-report=html
 MIT License - See LICENSE file for details
 
 ## Authors
-MalwareForge Development Teamtest
+MalwareForge contributors
 
 
 ### Recovering a failed staged quarantine
@@ -219,3 +171,8 @@ See [UPGRADE_ROADMAP.md](UPGRADE_ROADMAP.md) for prioritized gaps, implementatio
 ## Quarantine write safety
 
 Encrypted vault objects are created exclusively with no-follow semantics and owner-only permissions. Existing paths and symlinks are not overwritten by the encryption writer. Quarantine recovery remains operator-guided; malware samples are not executed by the scanner or recovery workflow.
+
+
+## Security boundaries
+
+Treat scan classifications as triage signals, not confirmed ground truth. A missing or unavailable AI model is not evidence that a file is clean. Quarantine and restore operations modify filesystem state; use a disposable test directory and retain independent backups during validation. Review platform-specific quarantine behavior before production deployment.
