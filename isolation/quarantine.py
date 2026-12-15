@@ -125,6 +125,7 @@ class QuarantineVault:
         self.manifest_file = os.path.join(self.metadata_path, "manifest.json")
         self._metadata_dir_fd = None
         self._metadata_dir_finalizer = None
+        self._metadata_dir_closed = False
         if os.name != "nt" and hasattr(os, "supports_dir_fd") and os.open in os.supports_dir_fd:
             directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
             self._metadata_dir_fd = os.open(self.metadata_path, directory_flags)
@@ -151,6 +152,7 @@ class QuarantineVault:
             finalizer()
         self._metadata_dir_finalizer = None
         self._metadata_dir_fd = None
+        self._metadata_dir_closed = True
 
     def __enter__(self):
         return self
@@ -197,6 +199,8 @@ class QuarantineVault:
 
     def _save_manifest(self):
         """Atomically persist the manifest relative to a pinned metadata directory."""
+        if self._metadata_dir_closed:
+            raise RuntimeError("Quarantine vault is closed")
         if self._metadata_dir_fd is None:
             directory = os.path.dirname(self.manifest_file)
             fd, temporary_path = tempfile.mkstemp(prefix=".manifest-", suffix=".tmp", dir=directory)
