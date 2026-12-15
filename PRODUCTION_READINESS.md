@@ -5,6 +5,7 @@
 
 ## What is established
 - Quarantine integrity, bounded manifest parsing, staged-source recovery, no-follow object access and platform-specific fallback behavior have regression coverage.
+- Added a restart-boundary fault-injection test: simulate audit-log failure after the manifest commit, close the first vault instance, reopen persisted state, verify the staged-source hash, and require explicit operator approval before recovery. The new test is awaiting its CI result.
 - Quarantine mutations are serialized by a process-local re-entrant lock; a six-way concurrent quarantine test verifies that manifest entries and encrypted objects are not lost under concurrent calls through one vault instance. This does not coordinate multiple processes or multiple vault instances.
 - The Windows CI job validates the pathname fallback. On platforms without directory-relative no-follow support, integrity reads, restore and permanent deletion fail closed rather than claiming race-resistant behavior.
 - CLI help no longer initializes scanner/quarantine services. The legacy training command now fails explicitly because its model/trainer contracts do not match.
