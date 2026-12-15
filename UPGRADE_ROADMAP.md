@@ -194,3 +194,11 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Parsed manifests are limited to 10,000 dictionary entries; malformed or oversized state fails closed rather than silently initializing an empty manifest.
 - Added regressions for both byte-size and entry-count limits.
 - Boundary: this bounds manifest input, not the size or count of quarantined payload files. Vault directory and source-file identity binding remain separate hardening work.
+
+
+## Implementation update — 2026-12-15 (bounded quarantine file processing)
+
+- Added a 256 MiB per-file plaintext ceiling before quarantine staging, preventing a rejected oversized file from being moved out of its source location.
+- Encryption and decryption now open source objects without following symlinks, require regular files, check file size, and read at most the configured bound plus one byte to detect concurrent growth.
+- Decrypted content is size-checked before writing. This bounds application-level buffering for the Fernet whole-message API; it does not provide streaming encryption or a total vault I/O budget.
+- Added regression tests for oversized-source preservation and direct encrypt/decrypt bounds. OS-level allocation and filesystem race guarantees remain dependent on the host platform.
