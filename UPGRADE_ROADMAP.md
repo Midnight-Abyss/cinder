@@ -184,5 +184,5 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 
 - Added an explicit, idempotent `close()` method and context-manager support for the POSIX pinned metadata-directory descriptor.
 - Registered a weak-reference finalizer so abandoned vault instances release the descriptor when collected; explicit context management remains preferred for deterministic cleanup.
-- Added a regression that verifies the descriptor is usable inside the context, closed on exit, and remains closed after a repeated `close()` call.
+- Added a regression that verifies the descriptor is usable inside the context, closed on exit, and remains closed after a repeated `close()` call. Writes through a closed vault now fail closed instead of silently falling back to pathname-based manifest updates.
 - This addresses descriptor lifetime only. It does not change the Windows pathname fallback or claim that every vault directory operation is descriptor-relative.
