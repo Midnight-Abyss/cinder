@@ -210,3 +210,10 @@ A project-specific alternatives matrix and prioritized, non-linear implementatio
 - Malware classification strings and AI scores are validated; non-finite or out-of-range scores are rejected before touching the source file.
 - Manifest writes now enforce the same 4 MiB and 10,000-entry limits as manifest reads, serialize incrementally within the byte ceiling, and preserve the previous manifest on rejection.
 - Added regression tests for metadata rejection before staging, invalid scores, oversized manifest writes and entry-count overflow. These checks prevent the application from writing state it would later refuse to load; they do not make the manifest cryptographically authenticated.
+
+
+## Manifest byte-accounting correction — 2026-12-15
+
+- Manifest loading now reads at most 4 MiB plus one byte in binary mode and only then performs strict UTF-8 decoding and JSON parsing.
+- This corrects a character-count versus byte-count mismatch that could allow multibyte UTF-8 manifests to exceed the intended read ceiling.
+- Added a regression where the character count is within the limit but the UTF-8 byte count exceeds it. This validates the parser's application-level bound, not kernel page-cache allocation.
