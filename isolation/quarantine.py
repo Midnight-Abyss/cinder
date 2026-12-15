@@ -307,7 +307,7 @@ class QuarantineVault:
                     manifest = json.loads(raw_manifest.decode("utf-8"))
         except FileNotFoundError:
             return []
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
             raise RuntimeError(
                 f"Quarantine manifest is unreadable; refusing to initialize an empty vault: {self.manifest_file}"
             ) from exc
