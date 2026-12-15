@@ -780,22 +780,21 @@ def test_quarantine_restore_rejects_oversized_ciphertext_before_decryption(
 
 
 def test_restore_hash_mismatch_does_not_create_destination(tmp_path):
+    import io
+    from contextlib import contextmanager
+
     key = Fernet.generate_key()
     destination = tmp_path / "must-not-exist.bin"
     plaintext = b"authenticated but not the manifest snapshot"
     encrypted = Fernet(key).encrypt(plaintext)
+    vault = QuarantineVault.__new__(QuarantineVault)
+    vault._cipher = Fernet(key)
 
-    class FakeVault:
-        _cipher = Fernet(key)
+    @contextmanager
+    def open_fixture(_entry):
+        yield io.BytesIO(encrypted), None
 
-        @contextmanager
-        def _open_quarantine_object(self, _entry):
-            yield io.BytesIO(encrypted), None
-
-    import io
-    from contextlib import contextmanager
-
-    vault = FakeVault()
+    vault._open_quarantine_object = open_fixture
     assert vault._decrypt_quarantine_object(
         {}, str(destination), expected_sha256=hashlib.sha256(b"different").hexdigest()
     ) is False
