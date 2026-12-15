@@ -992,7 +992,9 @@ class QuarantineVault:
         """Decrypt from an already-opened quarantine inode into an exclusive target."""
         try:
             with self._open_quarantine_object(entry_data) as (encrypted_file, _metadata):
-                encrypted = encrypted_file.read()
+                encrypted = encrypted_file.read(MAX_QUARANTINE_CIPHERTEXT_BYTES + 1)
+            if len(encrypted) > MAX_QUARANTINE_CIPHERTEXT_BYTES:
+                raise ValueError("Quarantine ciphertext exceeds the configured size limit")
             decrypted = self._cipher.decrypt(encrypted)
             with open(destination, "xb") as output_file:
                 output_file.write(decrypted)
